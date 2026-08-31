@@ -88,7 +88,8 @@
     },
     {
       "from": "risk_gate",
-      "to": "shield_approval"
+      "to": "shield_approval",
+      "from_port": "true"
     },
     {
       "from": "shield_approval",
