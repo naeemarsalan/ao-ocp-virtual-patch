@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shield &amp; Fix Storyboard</title>
+<style>
+  /* fonts:begin */
+  /* system font stack by default */
+  /* fonts:end */
+  /* KEEP: tokens — light, then dark via media query, then explicit host-toggle overrides */
+  :root {
+    --bg:#F1F1F1; --surface:#FFFFFF; --band:#E6E6E6; --zone:#EBEBEB; --subzone:#F7F7F7;
+    --ink:#151515; --ink2:#4C4C4C; --ink3:#595959; --line:#C7C7C7; --line-soft:#DBDBDB;
+    --zone-a:#1D4174; --zone-b:#4CB6D6;
+    --flow-1:#D97E13; --flow-2:#5E40BE; --flow-3:#2E93B8;
+    --ok:#63993D; --meter-bg:#EAEAEA;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg:#1B1B1B; --surface:#292929; --band:#141414; --zone:#232323; --subzone:#1F1F1F;
+    --ink:#F2F2F2; --ink2:#C7C7C7; --ink3:#A3A3A3; --line:#4D4D4D; --line-soft:#3A3A3A;
+    --zone-a:#6B93CB; --zone-b:#4CB6D6;
+    --flow-1:#FAAA4F; --flow-2:#9B85E8; --flow-3:#5BC0DE;
+    --ok:#8CC152; --meter-bg:#333333;
+  } }
+  :root[data-theme="light"] {
+    --bg:#F1F1F1; --surface:#FFFFFF; --band:#E6E6E6; --zone:#EBEBEB; --subzone:#F7F7F7;
+    --ink:#151515; --ink2:#4C4C4C; --ink3:#595959; --line:#C7C7C7; --line-soft:#DBDBDB;
+    --zone-a:#1D4174; --zone-b:#4CB6D6;
+    --flow-1:#D97E13; --flow-2:#5E40BE; --flow-3:#2E93B8;
+    --ok:#63993D; --meter-bg:#EAEAEA;
+  }
+  :root[data-theme="dark"] {
+    --bg:#1B1B1B; --surface:#292929; --band:#141414; --zone:#232323; --subzone:#1F1F1F;
+    --ink:#F2F2F2; --ink2:#C7C7C7; --ink3:#A3A3A3; --line:#4D4D4D; --line-soft:#3A3A3A;
+    --zone-a:#6B93CB; --zone-b:#4CB6D6;
+    --flow-1:#FAAA4F; --flow-2:#9B85E8; --flow-3:#5BC0DE;
+    --ok:#8CC152; --meter-bg:#333333;
+  }
+
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-size:16px; line-height:1.5;
+    font-family:-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif; }
+  .mono { font-family:ui-monospace,'Cascadia Mono',Menlo,Consolas,monospace; }
+  .shell { max-width:1140px; margin:0 auto; padding:0 20px; }
+  header { background:var(--surface); border-bottom:1px solid var(--line-soft); padding:26px 0 20px; }
+  h1 { font-size:clamp(22px,3.5vw,30px); margin:0 0 6px; letter-spacing:-0.01em; }
+  h2 { font-size:19px; margin:36px 0 12px; }
+  .sub { color:var(--ink2); margin:0; max-width:76ch; }
+  .meta { margin-top:10px; font-size:13px; color:var(--ink3); display:flex; flex-wrap:wrap; gap:6px 22px; }
+  main { padding:28px 0 48px; }
+
+  .tiers { display:grid; gap:10px; }
+  .tier { background:var(--surface); border:1px solid var(--line-soft); border-left:4px solid var(--zone-a);
+    padding:12px 16px; display:grid; grid-template-columns:170px 1fr; gap:6px 18px; align-items:baseline; }
+  .tier .tname { font-weight:700; font-size:13px; letter-spacing:0.07em; text-transform:uppercase; color:var(--ink2); }
+  .tier .tcards { display:flex; flex-wrap:wrap; gap:8px; }
+  .tcard { background:var(--subzone); border:1px solid var(--line-soft); padding:6px 12px; font-size:13.5px; }
+  .tcard small { display:block; color:var(--ink3); font-size:11.5px; }
+
+  .player { background:var(--surface); border:1px solid var(--line-soft); }
+  .controls { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:12px 16px;
+    border-bottom:1px solid var(--line-soft); }
+  .controls button { font:inherit; font-weight:700; font-size:14px; background:var(--surface);
+    color:var(--ink); border:1px solid var(--line); padding:7px 15px; cursor:pointer; border-radius:2px; }
+  .controls button:hover { border-color:var(--ink2); }
+  .controls button:focus-visible { outline:2px solid var(--flow-3); outline-offset:2px; }
+  .stepnum { font-size:13.5px; color:var(--ink3); min-width:90px; text-align:center;
+    font-variant-numeric:tabular-nums; }
+  .dots { display:flex; flex-wrap:wrap; gap:6px; padding:10px 16px; }
+  .dots button { width:22px; height:8px; padding:0; border:none; background:var(--line-soft);
+    cursor:pointer; border-radius:1px; }
+  .dots button[aria-current="true"] { background:var(--flow-2); }
+  .dots button:focus-visible { outline:2px solid var(--flow-3); }
+
+  .stagewrap { overflow-x:auto; }
+  .stagewrap svg { display:block; min-width:1000px; width:100%; height:auto; }
+  svg text { font-family:inherit; fill:var(--ink); }
+  .zone   { fill:var(--zone); stroke:var(--zone-a); stroke-width:2; }
+  .subz   { fill:var(--subzone); stroke:var(--zone-b); stroke-width:1.6; }
+  .zlabel { font-size:11.5px; font-weight:700; letter-spacing:0.09em; fill:var(--ink2); }
+  .zsub   { font-size:10.5px; fill:var(--ink3); }
+  .node   { fill:var(--surface); stroke:var(--line); stroke-width:1.2; transition:stroke 0.3s; }
+  .frame  { fill:none; stroke:var(--line); stroke-width:1.2; stroke-dasharray:4 4; transition:stroke 0.3s; }
+  .ntitle { font-size:12.5px; font-weight:700; }
+  .nsub   { font-size:10.8px; fill:var(--ink2); }
+  .nport  { font-size:10.3px; fill:var(--ink3); }
+  .counter { font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .flow   { fill:none; stroke-width:3; stroke-linejoin:round; opacity:0.16; transition:opacity 0.3s; }
+  .flow.on { opacity:1; }
+  .flow.p1 { stroke:var(--flow-1); }
+  .flow.p2 { stroke:var(--flow-2); }
+  .flow.p3 { stroke:var(--flow-3); }
+  .flabel { font-size:10.6px; }
+  .flabel.p1 { fill:var(--flow-1); } .flabel.p2 { fill:var(--flow-2); } .flabel.p3 { fill:var(--flow-3); }
+  .hot rect.node, rect.node.hot, .hot rect.frame { stroke:var(--flow-2); stroke-width:2.4; }
+  .ghost { opacity:0; transition:opacity 0.4s; }
+  .ghost.shown { opacity:1; }
+  .chip { fill:color-mix(in srgb, var(--ok) 20%, var(--surface)); stroke:var(--ok); stroke-width:1.2; }
+  .chiplabel { font-size:9.8px; fill:var(--ink2); }
+  .anim-dot.p1 { fill:var(--flow-1); } .anim-dot.p2 { fill:var(--flow-2); } .anim-dot.p3 { fill:var(--flow-3); }
+
+  .caption { padding:16px 20px 20px; border-top:1px solid var(--line-soft); min-height:104px; }
+  .caption .ct { font-weight:700; font-size:16.5px; margin:0 0 6px; }
+  .caption .cb { font-size:14.6px; color:var(--ink2); margin:0; max-width:95ch; }
+  .legendband { background:var(--band); border-top:1px solid var(--line-soft); display:flex;
+    flex-wrap:wrap; gap:10px 26px; padding:12px 18px; font-size:13px; color:var(--ink2); }
+  .legendband .sw { display:inline-block; width:26px; height:10px; margin-right:8px; vertical-align:middle; }
+
+  table { border-collapse:collapse; width:100%; background:var(--surface); font-size:14px; }
+  th, td { border:1px solid var(--line-soft); padding:8px 12px; text-align:left; vertical-align:top; }
+  th { background:var(--band); font-size:12.5px; letter-spacing:0.05em; text-transform:uppercase; color:var(--ink2); }
+  td .mono { font-size:13px; }
+  .tablewrap { overflow-x:auto; }
+
+  footer { padding:18px 0 30px; font-size:13px; color:var(--ink3); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .flow, .ghost, .node, .frame { transition:none; }
+  }
+</style>
+</head>
+<body>
+
+<header><div class="shell">
+  <h1>Shield &amp; Fix — virtual patch orchestration, step by step</h1>
+  <p class="sub">A CVE alert becomes a network-layer shield on OpenShift — through Ansible
+  Automation Orchestrator workflows, AAP job templates, and a human approval gate — then the
+  shield retires itself when the real fix ships. Every number below is from the verified live run.</p>
+  <div class="meta">
+    <span>v1 · Aug 31, 2026</span>
+    <span>Source: <span class="mono">lightwell-palo-altro</span> repo · hammer lab</span>
+    <span>Pattern: Lightwell / Palo Alto "Shield &amp; Fix" on the native OpenShift stack</span>
+  </div>
+</div></header>
+
+<main class="shell">
+
+<h2>Logical view</h2>
+<div class="tiers">
+  <div class="tier"><span class="tname">Signal</span>
+    <span class="tcards">
+      <span class="tcard">CVE alert<small>RHACS webhook (simulated in demo)</small></span>
+      <span class="tcard">Remediation event<small>CI/CD after the fix rolls out</small></span>
+    </span></div>
+  <div class="tier"><span class="tname">Orchestration</span>
+    <span class="tcards">
+      <span class="tcard">Automation Orchestrator<small>Temporal workflows · native approvals</small></span>
+      <span class="tcard">Shield Loop v5<small>impact → gate → approval → deploy</small></span>
+      <span class="tcard">Retirement v3<small>remediation webhook + 6h TTL sweep</small></span>
+    </span></div>
+  <div class="tier"><span class="tname">Execution</span>
+    <span class="tcards">
+      <span class="tcard">AAP job templates<small>#164 impact · #165 deploy · #166 retire</small></span>
+      <span class="tcard">Git repo<small>playbooks, roles, workflow definitions</small></span>
+    </span></div>
+  <div class="tier"><span class="tname">Enforcement</span>
+    <span class="tcards">
+      <span class="tcard">OVN-Kubernetes<small>AdminNetworkPolicy · EgressFirewall</small></span>
+      <span class="tcard">Scoped service account<small>ClusterRole, no cluster-admin</small></span>
+    </span></div>
+</div>
+
+<h2>The verified run, animated</h2>
+<div class="player">
+  <div class="controls">
+    <button id="btn-prev" aria-label="Previous step">◀ Prev</button>
+    <button id="btn-next" aria-label="Next step">Next ▶</button>
+    <button id="btn-play" aria-pressed="false" aria-label="Autoplay">▶ Play</button>
+    <button id="btn-link" aria-label="Copy a direct link to this step">Copy step link</button>
+    <span class="stepnum" id="stepnum">Step 1 / 10</span>
+  </div>
+  <div class="dots" id="stepdots" role="group" aria-label="Steps"></div>
+
+  <div class="stagewrap">
+  <svg id="stage" viewBox="0 0 1240 640" role="img" aria-label="Shield and Fix architecture stage">
+
+    <!-- left column: external actors -->
+    <g id="b-acs"><rect class="node" x="25" y="150" width="160" height="100"></rect>
+      <text class="ntitle" x="35" y="172">Security scanner</text>
+      <text class="nsub" x="35" y="188">RHACS · demo alert</text>
+      <text class="nport mono" x="35" y="206">CVE-2026-77777</text>
+      <text class="nport mono" x="35" y="222">CVSS 9.8 · exploit</text></g>
+
+    <g id="b-human"><rect class="node" x="25" y="330" width="160" height="70"></rect>
+      <text class="ntitle" x="35" y="352">Security ops</text>
+      <text class="nsub" x="35" y="368">human approver</text>
+      <text class="nport mono" x="35" y="384">AO UI or API</text></g>
+
+    <g id="b-cicd"><rect class="node" x="25" y="495" width="160" height="80"></rect>
+      <text class="ntitle" x="35" y="517">CI / CD</text>
+      <text class="nsub" x="35" y="533">Tekton · ArgoCD</text>
+      <text class="nport mono" x="35" y="551">remediation event</text></g>
+
+    <!-- cluster zone -->
+    <rect class="zone" x="215" y="40" width="820" height="570"></rect>
+    <text class="zlabel" x="229" y="66">OPENSHIFT CLUSTER — HAMMER LAB</text>
+    <text class="zsub" x="229" y="81">OVN-Kubernetes · orchestration, execution and enforcement</text>
+
+    <!-- AO subzone -->
+    <rect class="subz" x="240" y="95" width="400" height="490"></rect>
+    <text class="zlabel" x="252" y="117" style="font-size:10.5px">AUTOMATION ORCHESTRATOR</text>
+    <text class="zsub" x="252" y="132">project lightwell-shield · Temporal engine</text>
+
+    <g id="b-webhook"><rect class="node" x="265" y="150" width="160" height="100"></rect>
+      <text class="ntitle" x="275" y="170">Webhook receiver</text>
+      <text class="nsub" x="275" y="186">SA bearer-token auth</text>
+      <text class="nport mono" x="275" y="204">lightwell-acs-alerts</text>
+      <text class="nport mono" x="275" y="220">remediation-events</text></g>
+
+    <g id="b-wfloop"><rect class="frame" x="265" y="280" width="350" height="190"></rect>
+      <text class="ntitle" x="278" y="301">Shield Loop workflow — v5</text>
+      <rect class="chip" x="280" y="312" width="155" height="28"></rect>
+      <text class="chiplabel" x="288" y="330">impact_analysis #164</text>
+      <rect class="chip" x="450" y="312" width="155" height="28"></rect>
+      <text class="chiplabel" x="458" y="330">risk_gate ≥ 20 → true</text>
+      <rect class="chip" x="280" y="352" width="155" height="28"></rect>
+      <text class="chiplabel" x="288" y="370">approval · 4h window</text>
+      <rect class="chip" x="450" y="352" width="155" height="28"></rect>
+      <text class="chiplabel" x="458" y="370">deploy_shield #165</text>
+      <text class="counter" x="280" y="410">risk score: <tspan id="c-risk">—</tspan></text>
+      <text class="counter" x="450" y="410">approval: <tspan id="c-appr">—</tspan></text>
+      <text class="nport mono" x="280" y="440">${impact_analysis.artifacts.risk_score} &gt;= 20</text></g>
+
+    <g id="b-retire"><rect class="node" x="265" y="500" width="350" height="70"></rect>
+      <text class="ntitle" x="278" y="521">Retirement workflow — v3</text>
+      <text class="nsub" x="278" y="538">remediation webhook + 6h TTL sweep · 30-day cap</text>
+      <text class="nport mono" x="278" y="556">retire-shield #166</text></g>
+
+    <!-- AAP subzone -->
+    <rect class="subz" x="660" y="95" width="350" height="235"></rect>
+    <text class="zlabel" x="672" y="117" style="font-size:10.5px">ANSIBLE AUTOMATION PLATFORM</text>
+
+    <g id="b-aap"><rect class="node" x="685" y="150" width="290" height="150"></rect>
+      <text class="ntitle" x="695" y="170">AAP controller</text>
+      <text class="nsub" x="695" y="186">project lightwell-shield ← GitHub</text>
+      <text class="nport mono" x="695" y="204">#164 impact-analysis</text>
+      <text class="nport mono" x="695" y="220">#165 deploy-shield</text>
+      <text class="nport mono" x="695" y="236">#166 retire-shield</text>
+      <text class="counter" x="695" y="262">job: <tspan id="c-job">—</tspan></text>
+      <text class="nsub" x="695" y="284">inventory: localhost · scoped creds</text></g>
+
+    <!-- enforcement subzone -->
+    <rect class="subz" x="660" y="360" width="350" height="225"></rect>
+    <text class="zlabel" x="672" y="382" style="font-size:10.5px">ENFORCEMENT — CLUSTER API</text>
+
+    <g id="b-k8s"><rect class="node" x="685" y="400" width="150" height="90"></rect>
+      <text class="ntitle" x="695" y="420">OpenShift API</text>
+      <text class="nsub" x="695" y="436">scoped SA + role</text>
+      <text class="nport mono" x="695" y="454">no cluster-admin</text>
+      <text class="counter" x="695" y="476">ANPs: <tspan id="c-anp">0</tspan></text></g>
+
+    <g id="g-anp" class="ghost"><rect class="chip" x="860" y="412" width="140" height="44"></rect>
+      <text class="chiplabel" x="868" y="438">shield-cve-2026-77777</text></g>
+
+    <g id="b-app"><rect class="node" x="860" y="500" width="140" height="64"></rect>
+      <text class="ntitle" x="870" y="520">demo-app</text>
+      <text class="nsub" x="870" y="536">external · tier 1</text>
+      <text class="nsub" x="870" y="552">affected workload</text></g>
+
+    <!-- external repo -->
+    <g id="b-repo"><rect class="node" x="1060" y="165" width="150" height="80"></rect>
+      <text class="ntitle" x="1070" y="185">GitHub</text>
+      <text class="nsub" x="1070" y="201">naeemarsalan/</text>
+      <text class="nsub" x="1070" y="217">lightwell-palo-altro</text>
+      <text class="nport mono" x="1070" y="235">pull on launch</text></g>
+
+    <!-- flows -->
+    <path class="flow p1" id="f-alert"   d="M185,200 H265"></path>
+    <text class="flabel p1" x="205" y="192">alert</text>
+    <path class="flow p1" id="f-rem"     d="M185,535 H265"></path>
+    <text class="flabel p1" x="192" y="527">fix shipped</text>
+    <path class="flow p2" id="f-approve" d="M185,365 H265"></path>
+    <text class="flabel p2" x="198" y="357">approve</text>
+    <path class="flow p2" id="f-start"   d="M345,250 V280"></path>
+    <text class="flabel p2" x="353" y="270">start</text>
+    <path class="flow p2" id="f-launch"  d="M615,340 H650 V225 H685"></path>
+    <text class="flabel p2" x="618" y="331">launch</text>
+    <path class="flow p2" id="f-git"     d="M975,205 H1060"></path>
+    <text class="flabel p2" x="1000" y="197">git pull</text>
+    <path class="flow p3" id="f-apply"   d="M760,300 V400"></path>
+    <text class="flabel p3" x="768" y="352">apply · remove</text>
+    <path class="flow p3" id="f-anp"     d="M835,435 H860"></path>
+  </svg>
+  </div>
+
+  <div class="caption" aria-live="polite">
+    <p class="ct" id="cap-title"></p>
+    <p class="cb" id="cap-body"></p>
+  </div>
+  <div class="legendband">
+    <span><span class="sw" style="background:var(--flow-1)"></span>Event plane — webhooks</span>
+    <span><span class="sw" style="background:var(--flow-2)"></span>Orchestration — AO ↔ AAP, approvals</span>
+    <span><span class="sw" style="background:var(--flow-3)"></span>Enforcement — cluster API</span>
+  </div>
+</div>
+
+<h2>Verified run record</h2>
+<div class="tablewrap"><table>
+  <tr><th>Artifact</th><th>Observed in the live run (Aug 31, 2026)</th></tr>
+  <tr><td>Shield Loop execution</td><td>All five nodes completed; the execution held at the approval
+    gate in state <span class="mono">waiting</span> until a decision was submitted.</td></tr>
+  <tr><td>Impact analysis <span class="mono">#48334</span></td><td>21&nbsp;s runtime. Risk score
+    <b>117.6</b> = 9.8 CVSS × 2.0 public exploit × 3.0 external exposure × 2.0 tier; shield type
+    <span class="mono">admin-network-policy-isolate</span>, returned as job artifacts.</td></tr>
+  <tr><td>Deploy shield <span class="mono">#48343</span></td><td>Applied
+    <span class="mono">AdminNetworkPolicy shield-cve-2026-77777</span> (priority 10) through the
+    scoped service account; confirmed present with <span class="mono">oc get anp</span>.</td></tr>
+  <tr><td>Retirement execution</td><td>Triggered by the remediation webhook; ANP confirmed removed
+    from the cluster afterwards.</td></tr>
+  <tr><td>Guardrails</td><td>Approval window 4&nbsp;h (timeout rejects) · TTL sweep every 6&nbsp;h ·
+    30-day hard cap escalates, never silently extends · webhook requires a service-account bearer
+    token · enforcement runs without cluster-admin.</td></tr>
+</table></div>
+
+</main>
+
+<footer><div class="shell">Figures are from the verified end-to-end run on the hammer lab
+(Aug 31, 2026); the CVE and workload are demo stand-ins. Steps are absolute state,
+deep-linkable as <span class="mono">#step-N</span>.</div></footer>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ===== EDIT: scenario state =====
+  var GHOSTS = ['g-anp'];
+  var HOT = ['b-acs', 'b-human', 'b-cicd', 'b-webhook', 'b-wfloop', 'b-retire', 'b-aap', 'b-repo', 'b-k8s', 'b-app'];
+
+  // Each step is ABSOLUTE state: every counter and ghost, every step.
+  var steps = [
+    { t: 'Armed and waiting',
+      b: 'Shield Loop v5 and Retirement v3 are published in the AO project lightwell-shield. Webhook endpoints are live but reject anything without a valid service-account bearer token. No shields on the cluster.',
+      hot: ['b-webhook', 'b-wfloop', 'b-retire'], flows: [],
+      risk: '—', appr: '—', job: '—', anp: 0, ghosts: [] },
+    { t: 'A critical CVE alert arrives',
+      b: 'A CVSS 9.8 alert for CVE-2026-77777 with a public exploit lands on lightwell-acs-alerts — in the verified run, posted by a simulated scanner standing in for RHACS. Token checked, payload accepted, execution created.',
+      hot: ['b-acs', 'b-webhook'], flows: [['f-alert', false]],
+      risk: '—', appr: '—', job: '—', anp: 0, ghosts: [] },
+    { t: 'Impact analysis launches',
+      b: 'The Temporal execution starts and the impact_analysis node launches AAP job template #164, passing the alert as ${trigger.alert}. AAP pulls the playbooks fresh from GitHub on launch.',
+      hot: ['b-wfloop', 'b-aap', 'b-repo'], flows: [['f-start', false], ['f-launch', false], ['f-git', false]],
+      risk: '—', appr: '—', job: '#48334 running', anp: 0, ghosts: [] },
+    { t: 'Risk scored: 117.6',
+      b: 'impact-analysis.yml scores the CVE: 9.8 CVSS × 2.0 public exploit × 3.0 external exposure × 2.0 tier = 117.6, and selects the AdminNetworkPolicy-isolate shield. Results return to AO as set_stats job artifacts — the job took 21 seconds.',
+      hot: ['b-aap', 'b-wfloop'], flows: [['f-launch', true]],
+      risk: '117.6', appr: '—', job: '#48334 ✓', anp: 0, ghosts: [] },
+    { t: 'The risk gate passes',
+      b: 'The condition node evaluates ${impact_analysis.artifacts.risk_score} >= 20 → true and routes down its "true" port. Below 20, the run would end here: patch on the normal cycle, no shield, no noise.',
+      hot: ['b-wfloop'], flows: [],
+      risk: '117.6', appr: '—', job: '#48334 ✓', anp: 0, ghosts: [] },
+    { t: 'Holding for human approval',
+      b: 'The execution parks on AO’s native approval gate: a 4-hour decision window, and a timeout rejects. Nothing touches the cluster without a decision — a shield that blocks legitimate traffic is a self-inflicted outage.',
+      hot: ['b-wfloop', 'b-human'], flows: [],
+      risk: '117.6', appr: 'pending', job: '#48334 ✓', anp: 0, ghosts: [] },
+    { t: 'Approved',
+      b: 'Security ops approves — in the verified run, via the approvals API. The gate’s "approved" port fires and deploy_shield is released.',
+      hot: ['b-human', 'b-wfloop'], flows: [['f-approve', false]],
+      risk: '117.6', appr: 'approved', job: '#48334 ✓', anp: 0, ghosts: [] },
+    { t: 'Shield live on the cluster',
+      b: 'Job template #165 applies AdminNetworkPolicy shield-cve-2026-77777 at priority 10 through the scoped service account — no cluster-admin anywhere in the path. Exploit traffic to the affected workload is cut off while the real fix is built and tested.',
+      hot: ['b-wfloop', 'b-aap', 'b-k8s'], flows: [['f-launch', false], ['f-apply', false], ['f-anp', false]],
+      risk: '117.6', appr: 'approved', job: '#48343 ✓', anp: 1, ghosts: GHOSTS },
+    { t: 'The fix ships',
+      b: 'Remediation rolls out through the normal pipeline. CI/CD posts to lightwell-remediation-events and the Retirement workflow launches retire-shield #166. The 6-hour TTL sweep backstops this path: an orphaned shield escalates at the 30-day cap — it never silently extends.',
+      hot: ['b-cicd', 'b-retire', 'b-aap'], flows: [['f-rem', false]],
+      risk: '117.6', appr: 'approved', job: '#166 running', anp: 1, ghosts: GHOSTS },
+    { t: 'Shield retired — loop closed',
+      b: 'retire-shield verifies before removing (with a real ACS attached it re-queries for still-vulnerable workloads first) and deletes the ANP. Verified live: present after deployment, gone after this step. Ledger entry closed; the cluster is back to zero standing exceptions.',
+      hot: ['b-aap', 'b-k8s'], flows: [['f-apply', false], ['f-anp', false]],
+      risk: '117.6', appr: 'approved', job: 'retire ✓', anp: 0, ghosts: [] }
+  ];
+
+  // ===== KEEP: player machinery — identical in every generated page =====
+  var cur = 0, playing = false, playTimer = null, initialized = false;
+  var stage = $('stage'), dotLayer = null, animHandle = null, animDots = [];
+
+  var dotsBox = $('stepdots');
+  steps.forEach(function (s, i) {
+    var b = document.createElement('button');
+    b.setAttribute('aria-label', 'Step ' + (i + 1) + ': ' + s.t);
+    b.addEventListener('click', function () { stopPlay(); go(i); });
+    dotsBox.appendChild(b);
+  });
+
+  function clearDots() {
+    if (animHandle) cancelAnimationFrame(animHandle);
+    animHandle = null;
+    animDots.forEach(function (d) { d.el.remove(); });
+    animDots = [];
+  }
+
+  function startDots(flowSpecs) {
+    clearDots();
+    if (reduced || !flowSpecs.length) return;
+    if (!dotLayer) {
+      dotLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      stage.appendChild(dotLayer);
+    }
+    flowSpecs.forEach(function (spec, fi) {
+      var path = $(spec[0]); if (!path) return;
+      var len = path.getTotalLength();
+      var plane = path.classList.contains('p1') ? 'p1' : (path.classList.contains('p3') ? 'p3' : 'p2');
+      var n = Math.max(len < 120 ? 1 : 2, Math.min(4, Math.round(len / 140)));
+      var pxSpeed = Math.min(90, len / 1.4);
+      for (var k = 0; k < n; k++) {
+        var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        c.setAttribute('class', 'anim-dot ' + plane);
+        c.setAttribute('r', '5');
+        dotLayer.appendChild(c);
+        animDots.push({ el: c, path: path, len: len, rev: !!spec[1], off: (k / n) + fi * 0.13, speed: pxSpeed / len });
+      }
+    });
+    var last = performance.now();
+    function tick(now) {
+      var dt = (now - last) / 1000; last = now;
+      animDots.forEach(function (d) {
+        d.off = (d.off + d.speed * dt) % 1;
+        var at = d.rev ? (1 - d.off) * d.len : d.off * d.len;
+        var p = d.path.getPointAtLength(at);
+        d.el.setAttribute('cx', p.x); d.el.setAttribute('cy', p.y);
+      });
+      animHandle = requestAnimationFrame(tick);
+    }
+    animHandle = requestAnimationFrame(tick);
+  }
+
+  function go(i) {
+    cur = (i + steps.length) % steps.length;
+    var s = steps[cur];
+    $('stepnum').textContent = 'Step ' + (cur + 1) + ' / ' + steps.length;
+    $('cap-title').textContent = (cur + 1) + '. ' + s.t;
+    $('cap-body').textContent = s.b;
+    Array.prototype.forEach.call(dotsBox.children, function (d, di) {
+      if (di === cur) d.setAttribute('aria-current', 'true'); else d.removeAttribute('aria-current');
+    });
+    HOT.forEach(function (id) { $(id).classList.remove('hot'); });
+    (s.hot || []).forEach(function (id) { $(id).classList.add('hot'); });
+    document.querySelectorAll('#stage .flow').forEach(function (p) { p.classList.remove('on'); });
+    (s.flows || []).forEach(function (spec) { var p = $(spec[0]); if (p) p.classList.add('on'); });
+    $('c-risk').textContent = s.risk;
+    $('c-appr').textContent = s.appr;
+    $('c-job').textContent = s.job;
+    $('c-anp').textContent = s.anp;
+    GHOSTS.forEach(function (id) { $(id).classList.toggle('shown', (s.ghosts || []).indexOf(id) !== -1); });
+    startDots(s.flows || []);
+    if (initialized) {
+      try { history.replaceState(null, '', '#step-' + (cur + 1)); } catch (err) {}
+    }
+  }
+
+  function stopPlay() {
+    playing = false;
+    if (playTimer) clearInterval(playTimer);
+    var b = $('btn-play');
+    b.setAttribute('aria-pressed', 'false');
+    b.textContent = '▶ Play';
+  }
+  $('btn-prev').addEventListener('click', function () { stopPlay(); go(cur - 1); });
+  $('btn-next').addEventListener('click', function () { stopPlay(); go(cur + 1); });
+  $('btn-play').addEventListener('click', function () {
+    if (playing) { stopPlay(); return; }
+    playing = true;
+    this.setAttribute('aria-pressed', 'true');
+    this.textContent = '⏸ Pause';
+    if (cur === steps.length - 1) go(0);
+    playTimer = setInterval(function () {
+      if (cur === steps.length - 1) { stopPlay(); return; }
+      go(cur + 1);
+    }, 7000);
+  });
+
+  $('btn-link').addEventListener('click', function () {
+    var self = this;
+    var url = location.href.split('#')[0] + '#step-' + (cur + 1);
+    try { history.replaceState(null, '', '#step-' + (cur + 1)); } catch (err) {}
+    function done(ok) {
+      self.textContent = ok ? 'Copied' : 'Link in address bar';
+      setTimeout(function () { self.textContent = 'Copy step link'; }, 1600);
+    }
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (err) {}
+      ta.remove(); done(ok);
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(url).then(function () { done(true); }, fallback);
+    } else { fallback(); }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select, .stagewrap')) return;
+    var r = document.querySelector('.player').getBoundingClientRect();
+    if (r.bottom < 80 || r.top > window.innerHeight - 80) return;
+    e.preventDefault();
+    stopPlay();
+    go(e.key === 'ArrowLeft' ? cur - 1 : cur + 1);
+  });
+
+  function applyHash() {
+    var m = /^#step-(\d+)$/.exec(location.hash);
+    if (!m) return;
+    var n = Math.min(steps.length, Math.max(1, parseInt(m[1], 10)));
+    stopPlay();
+    go(n - 1);
+    document.querySelector('.player').scrollIntoView();
+  }
+
+  go(0);
+  initialized = true;
+  applyHash();
+  window.addEventListener('hashchange', applyHash);
+})();
+</script>
+</body>
+</html>
