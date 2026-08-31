@@ -5,6 +5,8 @@
 - name: Impact analysis and shield selection
   hosts: localhost
   gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
     cve_id: "{{ acs_alert.policy.name | default(manual_cve_id) }}"
 

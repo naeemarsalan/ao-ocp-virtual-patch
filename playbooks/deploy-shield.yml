@@ -4,6 +4,8 @@
 - name: Deploy virtual patch shield
   hosts: localhost
   gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
     cve_id: "{{ shield_request.cve_id }}"
     shield_type: "{{ shield_request.shield_type }}"

@@ -31,7 +31,10 @@ auto_approve_shield_types:
 # --- Shield lifecycle ---
 shield_max_ttl_days: 30
 shield_namespace: lightwell-shield
-ledger_dir: "{{ playbook_dir }}/../ledger"
+# AAP execution environments mount the project read-only; default to a
+# writable path there. Production: point LIGHTWELL_LEDGER_DIR at a
+# git-synced volume so ledger entries land in history.
+ledger_dir: "{{ lookup('env', 'LIGHTWELL_LEDGER_DIR') | default('/tmp/lightwell-ledger', true) }}"
 
 # --- Feature flags ---
 fleet_mode: false # wrap shields in ACM Policy objects

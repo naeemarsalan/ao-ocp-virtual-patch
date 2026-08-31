@@ -9,6 +9,8 @@
 - name: Generate and attach VEX attestations
   hosts: localhost
   gather_facts: false
+  vars_files:
+    - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
     vex_dir: "{{ playbook_dir }}/../vex"
 
