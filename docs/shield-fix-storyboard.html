@@ -298,8 +298,10 @@
 <h2>Verified run record</h2>
 <div class="tablewrap"><table>
   <tr><th>Artifact</th><th>Observed in the live run (Aug 31, 2026)</th></tr>
-  <tr><td>Shield Loop execution</td><td>All five nodes completed; the execution held at the approval
-    gate in state <span class="mono">waiting</span> until a decision was submitted.</td></tr>
+  <tr><td>Shield Loop execution</td><td>Every workflow node completed; the execution held at the approval
+    gate in state <span class="mono">waiting</span> until a decision was submitted. Negative paths
+    verified too: low-risk alerts stop at the risk gate, rejected approvals deploy nothing,
+    wrong-status remediation events are refused.</td></tr>
   <tr><td>Impact analysis <span class="mono">#48334</span></td><td>21&nbsp;s runtime. Risk score
     <b>117.6</b> = 9.8 CVSS × 2.0 public exploit × 3.0 external exposure × 2.0 tier; shield type
     <span class="mono">admin-network-policy-isolate</span>, returned as job artifacts.</td></tr>
@@ -308,9 +310,10 @@
     scoped service account; confirmed present with <span class="mono">oc get anp</span>.</td></tr>
   <tr><td>Retirement execution</td><td>Triggered by the remediation webhook; ANP confirmed removed
     from the cluster afterwards.</td></tr>
-  <tr><td>Guardrails</td><td>Approval window 4&nbsp;h (timeout rejects) · TTL sweep every 6&nbsp;h ·
-    30-day hard cap escalates, never silently extends · webhook requires a service-account bearer
-    token · enforcement runs without cluster-admin.</td></tr>
+  <tr><td>Guardrails</td><td>Approval window 4&nbsp;h (timeout rejects) · TTL sweep every 6&nbsp;h across all shield kinds ·
+    30-day cap escalates, never silently extends · CVE ids regex-validated · retirement requires
+    remediation status <span class="mono">deployed</span> · ledger persisted as ConfigMaps with the real
+    approver · webhook requires a service-account bearer token · no cluster-admin.</td></tr>
 </table></div>
 
 </main>
@@ -348,7 +351,7 @@ deep-linkable as <span class="mono">#step-N</span>.</div></footer>
       hot: ['b-aap', 'b-wfloop'], flows: [['f-launch', true]],
       risk: '117.6', appr: '—', job: '#48334 ✓', anp: 0, ghosts: [] },
     { t: 'The risk gate passes',
-      b: 'The condition node evaluates ${impact_analysis.artifacts.risk_score} >= 20 → true and routes down its "true" port. Below 20, the run would end here: patch on the normal cycle, no shield, no noise.',
+      b: 'The condition node evaluates ${impact_analysis.artifacts.risk_score} >= 20 → true. Below 20 the run ends here: normal patch cycle, no shield. Next, an auto-approve gate lets load-tested egress shields at risk ≥ 50 skip the human step; ANP isolation always goes to a person.',
       hot: ['b-wfloop'], flows: [],
       risk: '117.6', appr: '—', job: '#48334 ✓', anp: 0, ghosts: [] },
     { t: 'Holding for human approval',
@@ -360,7 +363,7 @@ deep-linkable as <span class="mono">#step-N</span>.</div></footer>
       hot: ['b-human', 'b-wfloop'], flows: [['f-approve', false]],
       risk: '117.6', appr: 'approved', job: '#48334 ✓', anp: 0, ghosts: [] },
     { t: 'Shield live on the cluster',
-      b: 'Job template #165 applies AdminNetworkPolicy shield-cve-2026-77777 at priority 10 through the scoped service account — no cluster-admin anywhere in the path. Exploit traffic to the affected workload is cut off while the real fix is built and tested.',
+      b: 'Job template #165 applies AdminNetworkPolicy shield-cve-2026-77777 at priority 10 through the scoped service account — no cluster-admin anywhere in the path. The policy subjects every pod in the affected namespaces, denying cross-namespace ingress while the real fix is built and tested.',
       hot: ['b-wfloop', 'b-aap', 'b-k8s'], flows: [['f-launch', false], ['f-apply', false], ['f-anp', false]],
       risk: '117.6', appr: 'approved', job: '#48343 ✓', anp: 1, ghosts: GHOSTS },
     { t: 'The fix ships',
