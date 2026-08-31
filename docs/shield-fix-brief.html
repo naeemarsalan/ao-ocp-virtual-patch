@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shield &amp; Fix — Architecture Brief</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 14mm; }
+  :root {
+    --ink:#182233; --ink2:#455266; --ink3:#6b7686;
+    --navy:#16335c; --blue:#2f6fb3; --amber:#bd7b12; --green:#3d7a44;
+    --line:#d8dee6; --panel:#f5f7fa; --panel2:#eef2f7;
+  }
+  * { box-sizing:border-box; }
+  html { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  body { margin:0; color:var(--ink);
+    font-family:'Helvetica Neue',Arial,'Segoe UI',system-ui,sans-serif;
+    font-size:10.4px; line-height:1.5; }
+  h1,h2,h3 { margin:0; letter-spacing:-0.01em; }
+  .mono { font-family:'SF Mono','Cascadia Mono',Menlo,Consolas,monospace; }
+
+  /* masthead */
+  .mast { border-bottom:2.5px solid var(--navy); padding-bottom:11px; margin-bottom:16px; }
+  .kicker { font-size:8.6px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase;
+    color:var(--blue); margin-bottom:7px; }
+  h1 { font-size:23px; font-weight:800; color:var(--navy); line-height:1.12; }
+  .tag { font-size:11.2px; color:var(--ink2); margin-top:6px; max-width:64ch; font-weight:400; }
+  .metarow { display:flex; gap:26px; margin-top:11px; font-size:8.8px; color:var(--ink3); }
+  .metarow b { color:var(--ink); font-weight:700; }
+
+  .lead { font-size:11.6px; line-height:1.62; color:var(--ink); margin:0 0 15px;
+    padding-left:13px; border-left:3px solid var(--amber); }
+  .lead b { color:var(--navy); }
+
+  h2 { font-size:12.4px; font-weight:800; color:var(--navy); margin:0 0 9px;
+    padding-bottom:4px; border-bottom:1px solid var(--line); }
+  section { margin-bottom:15px; }
+
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:15px 22px; }
+  p { margin:0 0 8px; }
+  .muted { color:var(--ink2); }
+
+  /* step list */
+  .steps { display:grid; gap:8px; margin:0; padding:0; list-style:none; counter-reset:s; }
+  .steps li { position:relative; padding-left:27px; }
+  .steps li::before { counter-increment:s; content:counter(s);
+    position:absolute; left:0; top:0px; width:18px; height:18px; border-radius:50%;
+    background:var(--navy); color:#fff; font-size:9.4px; font-weight:700;
+    display:flex; align-items:center; justify-content:center; }
+  .steps b { color:var(--navy); }
+
+  /* shield cards */
+  .shield { border:1px solid var(--line); border-radius:5px; overflow:hidden; }
+  .shield + .shield { margin-top:9px; }
+  .shield .hd { padding:6px 11px; font-weight:700; font-size:10.6px; color:#fff; display:flex;
+    justify-content:space-between; align-items:center; }
+  .shield.human .hd { background:var(--navy); }
+  .shield.auto .hd { background:var(--green); }
+  .shield .hd .pill { font-size:7.8px; font-weight:700; letter-spacing:0.05em; text-transform:uppercase;
+    background:rgba(255,255,255,0.22); padding:2px 7px; border-radius:20px; }
+  .shield .bd { padding:8px 11px; font-size:9.8px; color:var(--ink2); }
+  .shield .bd b { color:var(--ink); }
+
+  .safebox { background:var(--panel); border:1px solid var(--line); border-radius:5px;
+    padding:10px 13px; }
+  .safebox ul { margin:0; padding-left:15px; }
+  .safebox li { margin-bottom:5px; }
+  .safebox b { color:var(--navy); }
+
+  .stack { display:flex; flex-wrap:wrap; gap:6px; margin-top:3px; }
+  .chip { font-size:8.8px; background:var(--panel2); border:1px solid var(--line);
+    padding:3px 9px; border-radius:20px; color:var(--ink2); font-weight:600; }
+
+  .diagramwrap { margin:2px 0 4px; }
+  svg { width:100%; height:auto; display:block; }
+  .dgcap { font-size:8.6px; color:var(--ink3); margin-top:3px; text-align:center; }
+
+  footer { margin-top:14px; padding-top:8px; border-top:1px solid var(--line);
+    font-size:8px; color:var(--ink3); display:flex; justify-content:space-between; }
+
+  .pagebreak { break-before:page; }
+</style>
+</head>
+<body>
+
+<div class="mast">
+  <div class="kicker">Reference Architecture · Virtual Patch Orchestration</div>
+  <h1>Shield &amp; Fix</h1>
+  <div class="tag">Closing the gap between a vulnerability going public and a tested
+  fix reaching production — on the Red Hat platform you already run.</div>
+  <div class="metarow">
+    <span><b>Platform</b> &nbsp;OpenShift · Automation Orchestrator · AAP</span>
+    <span><b>Pattern</b> &nbsp;IBM / Red Hat / Palo Alto "Project Lightwell"</span>
+    <span><b>Status</b> &nbsp;Validated end-to-end</span>
+  </div>
+</div>
+
+<p class="lead">When a critical vulnerability is disclosed, there is a window — often
+<b>days</b> — before a fully tested patch is running everywhere. AI-assisted attackers now
+weaponize exploits in <b>hours</b>. Shield &amp; Fix closes that window: it deploys a
+network-layer <b>shield</b> in minutes to block exploitation, then automatically removes
+it once the real <b>fix</b> ships through the normal pipeline.</p>
+
+<section>
+  <h2>How it works</h2>
+  <ol class="steps">
+    <li><b>A vulnerability alert arrives.</b> Red Hat Advanced Cluster Security (or any
+      scanner) sends the CVE to a workflow endpoint — no new agents on the cluster.</li>
+    <li><b>The blast radius is scored.</b> An automation job weighs severity, whether an
+      exploit is public, how exposed the workload is, and how critical it is — producing
+      one risk number that decides what happens next.</li>
+    <li><b>A person approves — or, for low-impact shields, policy does.</b> High-impact
+      shields wait for a security engineer's decision; pre-approved, low-collateral shields
+      deploy automatically. Below the risk threshold, nothing is deployed at all.</li>
+    <li><b>The shield goes live on the cluster.</b> A network policy is applied through a
+      tightly-scoped identity — no cluster-admin. Every action is written to an audit trail.</li>
+    <li><b>The fix ships; the shield retires itself.</b> When the patched build reaches
+      production, the shield is removed automatically. A safety sweep escalates any shield
+      that outlives its limit rather than letting it linger.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>Architecture at a glance</h2>
+  <div class="diagramwrap">
+    <svg viewBox="0 0 900 300" role="img" aria-label="Shield and Fix architecture">
+      <defs>
+        <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+          <path d="M0,0 L7,3 L0,6 Z" fill="#6b7686"></path>
+        </marker>
+      </defs>
+
+      <!-- lane labels -->
+      <text x="14" y="20" font-size="10" font-weight="700" fill="#16335c" letter-spacing="0.5">SIGNAL</text>
+      <text x="250" y="20" font-size="10" font-weight="700" fill="#16335c" letter-spacing="0.5">ORCHESTRATION</text>
+      <text x="565" y="20" font-size="10" font-weight="700" fill="#16335c" letter-spacing="0.5">EXECUTION</text>
+      <text x="745" y="20" font-size="10" font-weight="700" fill="#16335c" letter-spacing="0.5">ENFORCEMENT</text>
+      <line x1="14" y1="26" x2="886" y2="26" stroke="#d8dee6" stroke-width="1"></line>
+
+      <!-- signal -->
+      <rect x="14" y="50" width="150" height="66" rx="5" fill="#f5f7fa" stroke="#d8dee6"></rect>
+      <text x="26" y="72" font-size="11" font-weight="700" fill="#182233">CVE alert</text>
+      <text x="26" y="89" font-size="9.2" fill="#455266">Adv. Cluster Security</text>
+      <text x="26" y="104" font-size="9.2" fill="#455266">/ any scanner</text>
+
+      <rect x="14" y="196" width="150" height="60" rx="5" fill="#f5f7fa" stroke="#d8dee6"></rect>
+      <text x="26" y="218" font-size="11" font-weight="700" fill="#182233">Fix shipped</text>
+      <text x="26" y="235" font-size="9.2" fill="#455266">CI/CD · remediation</text>
+      <text x="26" y="249" font-size="9.2" fill="#455266">event</text>
+
+      <!-- orchestration zone -->
+      <rect x="204" y="40" width="300" height="228" rx="6" fill="#fbfcfe" stroke="#2f6fb3" stroke-width="1.3"></rect>
+      <text x="216" y="56" font-size="8.4" font-weight="700" fill="#2f6fb3" letter-spacing="0.6">AUTOMATION ORCHESTRATOR</text>
+
+      <rect x="220" y="66" width="128" height="52" rx="4" fill="#fff" stroke="#d8dee6"></rect>
+      <text x="230" y="86" font-size="10" font-weight="700" fill="#182233">Score risk</text>
+      <text x="230" y="101" font-size="8.6" fill="#455266">severity × exploit</text>
+      <text x="230" y="112" font-size="8.6" fill="#455266">× exposure × tier</text>
+
+      <rect x="360" y="66" width="130" height="52" rx="4" fill="#fff" stroke="#d8dee6"></rect>
+      <text x="370" y="86" font-size="10" font-weight="700" fill="#182233">Risk gate</text>
+      <text x="370" y="101" font-size="8.6" fill="#455266">below threshold →</text>
+      <text x="370" y="112" font-size="8.6" fill="#455266">stop, no shield</text>
+
+      <rect x="220" y="140" width="270" height="56" rx="4" fill="#fff" stroke="#16335c" stroke-width="1.3"></rect>
+      <text x="230" y="160" font-size="10" font-weight="700" fill="#16335c">Approval gate</text>
+      <text x="230" y="176" font-size="8.6" fill="#455266">human decision for high-impact shields;</text>
+      <text x="230" y="188" font-size="8.6" fill="#455266">policy auto-approves low-collateral ones</text>
+
+      <rect x="220" y="212" width="270" height="44" rx="4" fill="#f5f7fa" stroke="#d8dee6"></rect>
+      <text x="230" y="231" font-size="10" font-weight="700" fill="#182233">Retire shield</text>
+      <text x="230" y="246" font-size="8.6" fill="#455266">on verified fix · 6-hour safety sweep</text>
+
+      <!-- execution -->
+      <rect x="544" y="66" width="150" height="130" rx="5" fill="#f5f7fa" stroke="#d8dee6"></rect>
+      <text x="556" y="86" font-size="11" font-weight="700" fill="#182233">Ansible</text>
+      <text x="556" y="99" font-size="11" font-weight="700" fill="#182233">Automation</text>
+      <text x="556" y="112" font-size="11" font-weight="700" fill="#182233">Platform</text>
+      <text x="556" y="132" font-size="8.8" fill="#455266">runs the playbooks</text>
+      <text x="556" y="146" font-size="8.8" fill="#455266">that apply &amp; remove</text>
+      <text x="556" y="160" font-size="8.8" fill="#455266">shields</text>
+      <text x="556" y="182" font-size="8.4" fill="#6b7686">scoped identity ·</text>
+      <text x="556" y="193" font-size="8.4" fill="#6b7686">no cluster-admin</text>
+
+      <!-- enforcement -->
+      <rect x="734" y="50" width="152" height="88" rx="5" fill="#fff" stroke="#3d7a44" stroke-width="1.3"></rect>
+      <text x="746" y="70" font-size="11" font-weight="700" fill="#16335c">Network shield</text>
+      <text x="746" y="87" font-size="8.8" fill="#455266">OpenShift OVN policy</text>
+      <text x="746" y="101" font-size="8.8" fill="#455266">isolate namespace,</text>
+      <text x="746" y="114" font-size="8.8" fill="#455266">or cut egress (C2 /</text>
+      <text x="746" y="127" font-size="8.8" fill="#455266">exfiltration)</text>
+
+      <rect x="734" y="150" width="152" height="60" rx="5" fill="#f5f7fa" stroke="#d8dee6"></rect>
+      <text x="746" y="170" font-size="10" font-weight="700" fill="#182233">Audit ledger</text>
+      <text x="746" y="186" font-size="8.6" fill="#455266">who approved, when</text>
+      <text x="746" y="199" font-size="8.6" fill="#455266">deployed &amp; retired</text>
+
+      <!-- connectors -->
+      <path d="M164,83 H204" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <path d="M348,92 H360" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <path d="M425,118 V140" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <path d="M490,168 H520 V131 H544" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <path d="M694,120 H714 V94 H734" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <path d="M164,222 H184 V240 H220" stroke="#6b7686" stroke-width="1.4" fill="none" marker-end="url(#ar)"></path>
+      <text x="171" y="215" font-size="8" fill="#6b7686">retire</text>
+    </svg>
+  </div>
+  <div class="dgcap">A CVE alert flows left to right into a shield; a fix event flows back to retire it. The whole loop lives on the existing platform.</div>
+</section>
+
+<div class="pagebreak"></div>
+
+<section>
+  <h2>What the shield actually is</h2>
+  <p class="muted" style="margin-bottom:10px">The shield is a <b>network policy</b>, not a code
+  change to the application. Two kinds are used, matched to how much disruption is acceptable:</p>
+
+  <div class="shield human">
+    <div class="hd"><span>Namespace isolation</span><span class="pill">Human-approved</span></div>
+    <div class="bd">Quarantines the affected workloads — denies inbound connections from other
+    parts of the cluster. Blunt and highly effective, so it always waits for a person. The call
+    is: <b>"I would rather this service be briefly unreachable than breached."</b> Reversible in
+    seconds.</div>
+  </div>
+
+  <div class="shield auto">
+    <div class="hd"><span>Egress containment</span><span class="pill">Auto-approvable</span></div>
+    <div class="bd">The app keeps serving users normally; only its <b>outbound</b> traffic is
+    cut (except an allow-list). Most exploits end by "calling home" — reverse shell, data
+    theft, command-and-control — and this stops that with minimal collateral, so it is safe to
+    deploy at machine speed.</div>
+  </div>
+
+  <p class="muted" style="margin-top:10px; font-size:9.6px">On the roadmap: <b>precise
+  per-CVE filters</b> (kernel-level eBPF) that block only the exploit pattern and leave all
+  legitimate traffic untouched — the same division of labor Palo Alto Networks brings to
+  Project Lightwell.</p>
+</section>
+
+<section class="cols">
+  <div>
+    <h2>Why it is safe to run</h2>
+    <div class="safebox">
+      <ul>
+        <li><b>Human in the loop</b> for anything disruptive; low-impact shields are pre-approved by policy.</li>
+        <li><b>Shields expire.</b> Each carries a time limit; a sweep escalates any that outlive it — none linger silently.</li>
+        <li><b>Retirement is verified.</b> A shield is only removed once the fix is confirmed deployed.</li>
+        <li><b>Full audit trail.</b> Who approved, when deployed, when retired — the evidence auditors ask for (DORA, NIS2, PCI).</li>
+        <li><b>Least privilege.</b> Enforcement runs through a scoped identity — no cluster-admin, no access to secrets.</li>
+      </ul>
+    </div>
+  </div>
+  <div>
+    <h2>Why a customer cares</h2>
+    <p>Exposure drops from <b>days to minutes</b> without risky emergency patching — the real
+    fix still moves through normal testing.</p>
+    <p>Fewer 2&nbsp;a.m. fire drills, and a ready-made compensating-control record when the
+    auditor asks how a critical CVE was handled before the patch landed.</p>
+    <p>And it is built entirely on subscriptions the customer already owns — <b>no new
+    product, no new agent, no custom operator</b> to maintain.</p>
+    <div class="stack">
+      <span class="chip">OpenShift</span>
+      <span class="chip">Automation Orchestrator</span>
+      <span class="chip">Ansible Automation Platform</span>
+      <span class="chip">Advanced Cluster Security</span>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <span>Shield &amp; Fix — Architecture Brief · High-level overview</span>
+  <span>Pattern inspired by the public IBM / Red Hat / Palo Alto Networks Project Lightwell announcement</span>
+</footer>
+
+</body>
+</html>
