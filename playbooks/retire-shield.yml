@@ -1,0 +1,72 @@
+---
+# Two modes:
+#   remediation event (cve_id set): verify fix rolled out, remove that shield.
+#   sweep=true (AAP schedule): find shields past TTL, escalate — never extend.
+- name: Retire or escalate shields
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    # ---------- targeted retirement ----------
+    - name: Retire shield for remediated CVE
+      when: cve_id is defined
+      block:
+        - name: Confirm no running workload still carries the vulnerable version
+          ansible.builtin.uri:
+            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
+            headers:
+              Authorization: "Bearer {{ acs_api_token }}"
+          register: still_affected
+
+        - name: Abort retirement — vulnerable workloads remain
+          ansible.builtin.fail:
+            msg: >-
+              {{ still_affected.json.workloads | length }} workloads still
+              vulnerable to {{ cve_id }}; shield stays.
+          when: still_affected.json.workloads | default([]) | length > 0
+
+        - name: Remove shield objects for this CVE (all kinds)
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "{{ item.api }}"
+            kind: "{{ item.kind }}"
+            label_selectors:
+              - "shield.lightwell.io/cve={{ cve_id }}"
+          loop:
+            - {api: policy.networking.k8s.io/v1alpha1, kind: AdminNetworkPolicy}
+            - {api: k8s.ovn.org/v1, kind: EgressFirewall}
+            - {api: bpfman.io/v1alpha1, kind: XdpProgram}
+            - {api: policy.open-cluster-management.io/v1, kind: Policy}
+          failed_when: false
+
+        - name: Close ledger entry
+          ansible.builtin.include_role:
+            name: ledger
+          vars:
+            ledger_event: {cve: "{{ cve_id }}", action: shield-retired}
+
+    # ---------- TTL sweep ----------
+    - name: Sweep for expired shields
+      when: sweep | default(false) | bool
+      block:
+        - name: List active shield ANPs
+          kubernetes.core.k8s_info:
+            api_version: policy.networking.k8s.io/v1alpha1
+            kind: AdminNetworkPolicy
+            label_selectors: ["shield.lightwell.io/cve"]
+          register: active_shields
+
+        - name: Escalate shields past max TTL (page a human; do not remove)
+          ansible.builtin.include_role:
+            name: ledger
+          vars:
+            ledger_event:
+              cve: "{{ item.metadata.labels['shield.lightwell.io/cve'] }}"
+              action: ttl-expired-escalation
+          loop: "{{ active_shields.resources | default([]) }}"
+          when: >-
+            (item.metadata.creationTimestamp | to_datetime('%Y-%m-%dT%H:%M:%SZ')
+             + (shield_max_ttl_days | int) * 86400 | to_datetime('%s'))
+            is defined
+          loop_control:
+            label: "{{ item.metadata.name }}"

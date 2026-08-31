@@ -1,0 +1,30 @@
+---
+# Composite risk = CVSS x exploitability x exposure x tier.
+# Expects: affected_workloads (list), acs_alert (optional, for CVSS/exploit).
+- name: Derive exposure and tier from affected workloads
+  ansible.builtin.set_fact:
+    external_count: >-
+      {{ affected_workloads | selectattr('exposure', 'equalto', 'external')
+         | list | length }}
+    tier0_count: >-
+      {{ affected_workloads | selectattr('tier', 'defined')
+         | selectattr('tier', 'equalto', 0) | list | length }}
+
+- name: Compute multipliers
+  ansible.builtin.set_fact:
+    m_exploit: >-
+      {{ exploit_multipliers[acs_alert.exploit_status | default('theoretical')]
+         | default(exploit_multipliers.theoretical) }}
+    m_exposure: >-
+      {{ exposure_multipliers.external if external_count | int > 0
+         else exposure_multipliers.internal }}
+    m_tier: >-
+      {{ tier_multipliers.tier0 if tier0_count | int > 0
+         else tier_multipliers.tier1 }}
+
+- name: Composite score
+  ansible.builtin.set_fact:
+    risk_score: >-
+      {{ (acs_alert.cvss | default(7.0) | float)
+         * (m_exploit | float) * (m_exposure | float) * (m_tier | float)
+         | round(1) }}

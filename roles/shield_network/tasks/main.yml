@@ -1,0 +1,18 @@
+---
+# Renders the shield manifest; wraps in an ACM Policy when fleet_mode is on
+# so RHACM propagates and reports compliance across the fleet.
+- name: Render shield manifest
+  ansible.builtin.set_fact:
+    shield_manifest: "{{ lookup('template', shield_type + '.yaml.j2') | from_yaml }}"
+
+- name: Apply shield directly (single cluster)
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ shield_manifest }}"
+  when: not (fleet_mode | bool)
+
+- name: Apply shield as ACM Policy (fleet)
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'acm-policy-wrapper.yaml.j2') | from_yaml }}"
+  when: fleet_mode | bool

@@ -1,0 +1,98 @@
+{
+  "schema_version": "2.0.0",
+  "name": "Lightwell Shield Loop",
+  "description": "ACS alert webhook -> impact analysis (AAP) -> risk gate -> approval -> deploy shield (AAP). Native AO approvals replace AAP workflow approval nodes.",
+  "triggers": [
+    {
+      "id": "acs_webhook",
+      "type": "webhook_trigger",
+      "parameters": {
+        "webhook_path": "lightwell-acs-alerts",
+        "authorized_service_account_ids": [
+          "4626f4c4-00e1-4cfa-aade-70fa8ed9d8ab"
+        ]
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "impact_analysis",
+      "name": "Impact analysis and risk score",
+      "type": "aap_job_template",
+      "parameters": {
+        "integration_id": "14650de2-d59e-44bb-aa7c-c54c6fa4b9e1",
+        "credential_id": "fdb7657a-1c19-4d2d-a65c-9032b2b0e245",
+        "job_template_name": "lightwell-impact-analysis",
+        "organization_name": "Default",
+        "extra_vars": {
+          "acs_alert": "{{ trigger.body.alert }}"
+        }
+      },
+      "settings": {
+        "timeout": 900,
+        "retry_policy": {
+          "max_retries": 1
+        }
+      }
+    },
+    {
+      "id": "risk_gate",
+      "name": "Shield required?",
+      "type": "condition",
+      "parameters": {
+        "condition": "{{ nodes.impact_analysis.output.risk_score | float >= 20 }}"
+      }
+    },
+    {
+      "id": "shield_approval",
+      "name": "Approve virtual patch shield",
+      "type": "approval",
+      "parameters": {
+        "prompt": "Deploy virtual patch shield for {{ trigger.body.alert.policy.name }} (risk score {{ nodes.impact_analysis.output.risk_score }})? Shield type: {{ nodes.impact_analysis.output.shield_type }}. Auto-retires when remediation verified; hard TTL 30 days.",
+        "approver_groups": [
+          "security-ops"
+        ],
+        "decision_window": 14400,
+        "fallback_decision": "reject"
+      }
+    },
+    {
+      "id": "deploy_shield",
+      "name": "Deploy shield",
+      "type": "aap_job_template",
+      "parameters": {
+        "integration_id": "14650de2-d59e-44bb-aa7c-c54c6fa4b9e1",
+        "credential_id": "fdb7657a-1c19-4d2d-a65c-9032b2b0e245",
+        "job_template_name": "lightwell-deploy-shield",
+        "organization_name": "Default",
+        "extra_vars": {
+          "shield_request": "{{ nodes.impact_analysis.output.shield_request }}"
+        }
+      },
+      "settings": {
+        "timeout": 900,
+        "retry_policy": {
+          "max_retries": 1
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "acs_webhook",
+      "to": "impact_analysis"
+    },
+    {
+      "from": "impact_analysis",
+      "to": "risk_gate"
+    },
+    {
+      "from": "risk_gate",
+      "to": "shield_approval"
+    },
+    {
+      "from": "shield_approval",
+      "to": "deploy_shield"
+    }
+  ]
+}

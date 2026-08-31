@@ -1,0 +1,47 @@
+---
+# --- Risk scoring (CVSS x exploitability x exposure x tier) ---
+risk_thresholds:
+  critical: 50 # shield required, eligible for auto-approve path
+  high: 20 # shield required, always human-gated
+  medium: 10 # shield optional, standard patch cycle
+
+exploit_multipliers:
+  public: 2.0
+  poc: 1.5
+  theoretical: 1.0
+
+exposure_multipliers:
+  external: 3.0 # Route/Ingress/LoadBalancer facing
+  dmz: 2.0
+  internal: 1.2
+
+tier_multipliers:
+  tier0: 2.5 # payment / trading
+  tier1: 2.0
+  tier2: 1.5
+  dev: 1.0
+
+# --- Approval policy ---
+# Shield template types allowed to bypass the AAP approval node when
+# risk score >= risk_thresholds.critical. Only load-tested templates here.
+auto_approve_shield_types:
+  - egress-deny
+  - admin-network-policy-isolate
+
+# --- Shield lifecycle ---
+shield_max_ttl_days: 30
+shield_namespace: lightwell-shield
+ledger_dir: "{{ playbook_dir }}/../ledger"
+
+# --- Feature flags ---
+fleet_mode: false # wrap shields in ACM Policy objects
+enable_ebpf_shields: false # requires bpfman-operator + signed bytecode images
+
+# --- Integrations ---
+acs_api_url: "https://central-stackrox.apps.cluster.example.com"
+# acs_api_token via AAP credential / ANSIBLE_VAULT, never in this file
+ebpf_bytecode_registry: "quay.io/your-org/shield-ebpf"
+
+# --- VEX governance ---
+vex_asserters: # identities allowed to sign asserted (non-inherited) VEX
+  - security-team@example.com

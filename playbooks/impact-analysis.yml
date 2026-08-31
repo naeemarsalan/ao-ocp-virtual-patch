@@ -1,0 +1,74 @@
+---
+# CVE lands -> what is affected, how bad, which shield (if any).
+# Emits a shield_request event back onto the EDA webhook (auto-approved path)
+# or launches the human-gated AAP workflow.
+- name: Impact analysis and shield selection
+  hosts: localhost
+  gather_facts: false
+  vars:
+    cve_id: "{{ acs_alert.policy.name | default(manual_cve_id) }}"
+
+  tasks:
+    - name: Pull affected deployments for this CVE from ACS
+      ansible.builtin.uri:
+        url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
+        headers:
+          Authorization: "Bearer {{ acs_api_token }}"
+        validate_certs: "{{ acs_validate_certs | default(true) }}"
+      register: acs_workloads
+
+    - name: Filter out workloads with an applicable VEX not_affected statement
+      ansible.builtin.set_fact:
+        affected_workloads: >-
+          {{ acs_workloads.json.workloads | default([])
+             | rejectattr('vex_status', 'defined')
+             | list }}
+
+    - name: Nothing affected — record and stop
+      when: affected_workloads | length == 0
+      block:
+        - ansible.builtin.include_role:
+            name: ledger
+          vars:
+            ledger_event: {cve: "{{ cve_id }}", action: no-impact}
+        - ansible.builtin.meta: end_play
+
+    - name: Compute composite risk score
+      ansible.builtin.include_role:
+        name: risk_score
+
+    - name: Below shield threshold — standard patch cycle, no shield
+      when: risk_score < risk_thresholds.high
+      block:
+        - ansible.builtin.include_role:
+            name: ledger
+          vars:
+            ledger_event:
+              cve: "{{ cve_id }}"
+              action: no-shield
+              risk_score: "{{ risk_score }}"
+        - ansible.builtin.meta: end_play
+
+    - name: Select shield template
+      ansible.builtin.set_fact:
+        shield_type: >-
+          {{ 'egress-deny' if external_count | int == 0
+             else 'admin-network-policy-isolate' }}
+        auto_approved: >-
+          {{ risk_score >= risk_thresholds.critical
+             and shield_type in auto_approve_shield_types }}
+
+    - name: Expose results as job artifacts for the orchestrator
+      # Automation Orchestrator reads these from the AAP job output and feeds
+      # them to the risk-gate condition, the approval prompt, and the
+      # deploy-shield node ({{ nodes.impact_analysis.output.* }}).
+      ansible.builtin.set_stats:
+        data:
+          risk_score: "{{ risk_score }}"
+          shield_type: "{{ shield_type }}"
+          auto_approved: "{{ auto_approved }}"
+          shield_request:
+            cve_id: "{{ cve_id }}"
+            shield_type: "{{ shield_type }}"
+            risk_score: "{{ risk_score }}"
+            workloads: "{{ affected_workloads }}"

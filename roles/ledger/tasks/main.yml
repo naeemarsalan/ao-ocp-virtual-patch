@@ -1,0 +1,18 @@
+---
+# Append-only audit trail: one YAML file per CVE under ledger/.
+# Commit via your GitOps flow — git history is the compliance evidence
+# (DORA / NIS2 compensating-control record: what shield, when, who approved).
+- name: Ensure ledger directory exists
+  ansible.builtin.file:
+    path: "{{ ledger_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Append ledger entry
+  ansible.builtin.lineinfile:
+    path: "{{ ledger_dir }}/{{ ledger_event.cve | lower }}.yml"
+    create: true
+    mode: "0644"
+    line: >-
+      - {ts: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime }}",
+         {% for k, v in ledger_event.items() %}{{ k }}: {{ v | to_json }}{{ ", " if not loop.last }}{% endfor %}}

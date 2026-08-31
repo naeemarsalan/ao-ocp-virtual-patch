@@ -1,0 +1,24 @@
+# Cluster-scoped, evaluated before namespace NetworkPolicies (OVN-Kubernetes).
+# Isolates affected workloads to their existing declared peers only.
+apiVersion: policy.networking.k8s.io/v1alpha1
+kind: AdminNetworkPolicy
+metadata:
+  name: shield-{{ cve_id | lower | replace('_', '-') }}
+  labels:
+    shield.lightwell.io/cve: "{{ cve_id }}"
+    shield.lightwell.io/expires: "{{ expires_at | regex_replace('[:+]', '.') }}"
+spec:
+  priority: 10
+  subject:
+    pods:
+      namespaceSelector: {}
+      podSelector:
+        matchExpressions:
+          - key: shield.lightwell.io/affected-{{ cve_id | lower }}
+            operator: Exists
+  ingress:
+    - name: deny-external-ingress
+      action: Deny
+      from:
+        - namespaces: {}
+{% raw %}{% endraw %}

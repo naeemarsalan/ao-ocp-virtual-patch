@@ -1,0 +1,24 @@
+# RHACM Policy wrapper: propagates the shield to every managed cluster
+# matched by the placement, with compliance reporting per cluster.
+apiVersion: policy.open-cluster-management.io/v1
+kind: Policy
+metadata:
+  name: shield-{{ cve_id | lower | replace('_', '-') }}
+  namespace: open-cluster-policies
+  labels:
+    shield.lightwell.io/cve: "{{ cve_id }}"
+spec:
+  remediationAction: enforce
+  disabled: false
+  policy-templates:
+    - objectDefinition:
+        apiVersion: policy.open-cluster-management.io/v1
+        kind: ConfigurationPolicy
+        metadata:
+          name: shield-{{ cve_id | lower | replace('_', '-') }}-cfg
+        spec:
+          remediationAction: enforce
+          severity: critical
+          object-templates:
+            - complianceType: musthave
+              objectDefinition: {{ shield_manifest | to_nice_yaml(indent=2) | indent(16) }}

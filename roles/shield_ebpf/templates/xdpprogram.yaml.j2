@@ -1,0 +1,17 @@
+apiVersion: bpfman.io/v1alpha1
+kind: XdpProgram
+metadata:
+  name: shield-{{ cve_id | lower | replace('_', '-') }}
+  labels:
+    shield.lightwell.io/cve: "{{ cve_id }}"
+spec:
+  bpffunctionname: shield_filter
+  bytecode:
+    image:
+      url: "{{ ebpf_bytecode_registry }}:{{ cve_id | lower }}"
+  interfaceselector:
+    primarynodeinterface: true
+  priority: 50
+  proceedon:
+    - pass
+    - dispatcher_return

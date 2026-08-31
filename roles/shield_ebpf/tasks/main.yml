@@ -1,0 +1,16 @@
+---
+# Curated eBPF shields only: bytecode images are pre-built, load-tested and
+# cosign-signed into {{ ebpf_bytecode_registry }}. This role never compiles
+# or generates eBPF at runtime.
+- name: Verify bytecode image signature before loading
+  ansible.builtin.command:
+    argv:
+      - cosign
+      - verify
+      - "{{ ebpf_bytecode_registry }}:{{ cve_id | lower }}"
+  changed_when: false
+
+- name: Load XDP program via bpfman
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('template', 'xdpprogram.yaml.j2') | from_yaml }}"
