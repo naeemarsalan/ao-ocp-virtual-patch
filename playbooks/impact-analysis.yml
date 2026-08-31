@@ -53,7 +53,7 @@
         name: risk_score
 
     - name: Below shield threshold — standard patch cycle, no shield
-      when: risk_score < risk_thresholds.high
+      when: risk_score | float < risk_thresholds.high | float
       block:
         - ansible.builtin.include_role:
             name: ledger
@@ -70,7 +70,7 @@
           {{ 'egress-deny' if external_count | int == 0
              else 'admin-network-policy-isolate' }}
         auto_approved: >-
-          {{ risk_score >= risk_thresholds.critical
+          {{ risk_score | float >= risk_thresholds.critical | float
              and shield_type in auto_approve_shield_types }}
 
     - name: Expose results as job artifacts for the orchestrator
