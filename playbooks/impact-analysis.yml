@@ -69,6 +69,9 @@
         shield_type: >-
           {{ 'egress-deny' if external_count | int == 0
              else 'admin-network-policy-isolate' }}
+
+    - name: Determine approval path
+      ansible.builtin.set_fact:
         auto_approved: >-
           {{ risk_score | float >= risk_thresholds.critical | float
              and shield_type in auto_approve_shield_types }}
