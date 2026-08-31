@@ -93,7 +93,8 @@
     },
     {
       "from": "shield_approval",
-      "to": "deploy_shield"
+      "to": "deploy_shield",
+      "from_port": "approved"
     }
   ]
 }
