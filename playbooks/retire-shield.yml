@@ -17,13 +17,16 @@
             headers:
               Authorization: "Bearer {{ acs_api_token }}"
           register: still_affected
+          when: acs_api_token is defined
 
         - name: Abort retirement — vulnerable workloads remain
           ansible.builtin.fail:
             msg: >-
               {{ still_affected.json.workloads | length }} workloads still
               vulnerable to {{ cve_id }}; shield stays.
-          when: still_affected.json.workloads | default([]) | length > 0
+          when:
+            - acs_api_token is defined
+            - still_affected.json.workloads | default([]) | length > 0
 
         - name: Remove shield objects for this CVE (all kinds)
           kubernetes.core.k8s:

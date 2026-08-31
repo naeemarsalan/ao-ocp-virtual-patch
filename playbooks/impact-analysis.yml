@@ -10,19 +10,32 @@
 
   tasks:
     - name: Pull affected deployments for this CVE from ACS
-      ansible.builtin.uri:
-        url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
-        headers:
-          Authorization: "Bearer {{ acs_api_token }}"
-        validate_certs: "{{ acs_validate_certs | default(true) }}"
-      register: acs_workloads
+      when: acs_api_token is defined
+      block:
+        - name: Query ACS workload export
+          ansible.builtin.uri:
+            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
+            headers:
+              Authorization: "Bearer {{ acs_api_token }}"
+            validate_certs: "{{ acs_validate_certs | default(true) }}"
+          register: acs_workloads
 
-    - name: Filter out workloads with an applicable VEX not_affected statement
+        - name: Filter out workloads with an applicable VEX not_affected statement
+          ansible.builtin.set_fact:
+            affected_workloads: >-
+              {{ acs_workloads.json.workloads | default([])
+                 | rejectattr('vex_status', 'defined')
+                 | list }}
+
+    - name: DEMO MODE — no ACS configured, take workloads from the alert payload
+      # Real deployments must configure acs_api_url/acs_api_token; this path
+      # exists so the loop can be exercised end-to-end without a Central.
       ansible.builtin.set_fact:
         affected_workloads: >-
-          {{ acs_workloads.json.workloads | default([])
-             | rejectattr('vex_status', 'defined')
-             | list }}
+          {{ acs_alert.workloads | default(
+             [{'namespace': 'lightwell-demo', 'name': 'demo-app',
+               'image': 'quay.io/demo/app:1.0', 'exposure': 'external', 'tier': 1}]) }}
+      when: acs_api_token is not defined
 
     - name: Nothing affected — record and stop
       when: affected_workloads | length == 0
