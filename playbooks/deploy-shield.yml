@@ -1,6 +1,8 @@
 ---
-# Applies the selected shield and writes the ledger entry.
-# Reached via: EDA rule (auto-approved) or AAP workflow approval node (gated).
+# Applies the selected shield and writes the ledger entry — only after a
+# shield manifest actually landed. Reached via the AO Shield Loop workflow:
+# either the human approval path (approved_by passed from the approval node)
+# or the auto-approve path (approved_by: auto-approve-policy).
 - name: Deploy virtual patch shield
   hosts: localhost
   gather_facts: false
@@ -9,9 +11,16 @@
   vars:
     cve_id: "{{ shield_request.cve_id }}"
     shield_type: "{{ shield_request.shield_type }}"
-    expires_at: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now(utc=true).timestamp() + (shield_max_ttl_days | int) * 86400) }}"
+    expires_at: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now(utc=true).timestamp() + (shield_max_ttl_days | int) * 86400, utc=true) }}"
+    shield_applied: false
 
   tasks:
+    - name: Validate CVE id
+      ansible.builtin.assert:
+        that:
+          - cve_id is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
+        fail_msg: "'{{ cve_id }}' is not a CVE id; refusing to template manifests from it."
+
     - name: Ensure shield namespace exists
       kubernetes.core.k8s:
         api_version: v1
@@ -22,7 +31,7 @@
     - name: Apply network-layer shield
       ansible.builtin.include_role:
         name: shield_network
-      when: shield_type in ['egress-deny', 'admin-network-policy-isolate', 'ingress-node-firewall']
+      when: shield_type in ['egress-deny', 'admin-network-policy-isolate']
 
     - name: Apply eBPF shield (curated bpfman template)
       ansible.builtin.include_role:
@@ -30,6 +39,15 @@
       when:
         - shield_type == 'ebpf-xdp'
         - enable_ebpf_shields | bool
+
+    - name: Refuse to report success when nothing was applied
+      ansible.builtin.fail:
+        msg: >-
+          shield_type '{{ shield_type }}' resulted in no shield being applied
+          (unknown type, or ebpf-xdp with enable_ebpf_shields disabled).
+          Not writing a shield-deployed ledger entry for a shield that
+          does not exist.
+      when: not (shield_applied | bool)
 
     - name: Record shield in ledger
       ansible.builtin.include_role:
@@ -40,6 +58,8 @@
           action: shield-deployed
           shield_type: "{{ shield_type }}"
           risk_score: "{{ shield_request.risk_score }}"
-          approved_by: "{{ tower_user_name | default('auto-approve-policy') }}"
+          approved_by: "{{ approved_by | default('auto-approve-policy') }}"
           expires_at: "{{ expires_at }}"
+          changed: "{{ shield_changed | default(true) }}"
           workload_count: "{{ shield_request.workloads | length }}"
+          namespaces: "{{ shield_request.workloads | map(attribute='namespace') | unique | list }}"

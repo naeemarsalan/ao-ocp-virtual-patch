@@ -1,5 +1,6 @@
 # Cluster-scoped, evaluated before namespace NetworkPolicies (OVN-Kubernetes).
-# Isolates affected workloads to their existing declared peers only.
+# Subjects every pod in the affected namespaces — namespace selection, not a
+# pod label nothing applies. cve_id is regex-validated upstream (CVE-\d{4}-\d+).
 apiVersion: policy.networking.k8s.io/v1alpha1
 kind: AdminNetworkPolicy
 metadata:
@@ -10,15 +11,16 @@ metadata:
 spec:
   priority: 10
   subject:
-    pods:
-      namespaceSelector: {}
-      podSelector:
-        matchExpressions:
-          - key: shield.lightwell.io/affected-{{ cve_id | lower }}
-            operator: Exists
+    namespaces:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values:
+{% for ns in shield_request.workloads | map(attribute='namespace') | unique | list %}
+            - {{ ns }}
+{% endfor %}
   ingress:
     - name: deny-external-ingress
       action: Deny
       from:
         - namespaces: {}
-{% raw %}{% endraw %}

@@ -3,10 +3,25 @@
 # cosign-signed into {{ ebpf_bytecode_registry }}. This role never compiles
 # or generates eBPF at runtime.
 - name: Verify bytecode image signature before loading
+  # cosign 2.x keyless verification requires an explicit identity; fail loudly
+  # if the operator has not pinned one rather than skipping verification.
+  ansible.builtin.assert:
+    that:
+      - ebpf_cosign_identity is defined
+      - ebpf_cosign_issuer is defined
+    fail_msg: >-
+      enable_ebpf_shields is on but ebpf_cosign_identity/ebpf_cosign_issuer
+      are not set; refusing to load unverified bytecode.
+
+- name: Run cosign verify
   ansible.builtin.command:
     argv:
       - cosign
       - verify
+      - --certificate-identity
+      - "{{ ebpf_cosign_identity }}"
+      - --certificate-oidc-issuer
+      - "{{ ebpf_cosign_issuer }}"
       - "{{ ebpf_bytecode_registry }}:{{ cve_id | lower }}"
   changed_when: false
 
@@ -14,3 +29,9 @@
   kubernetes.core.k8s:
     state: present
     definition: "{{ lookup('template', 'xdpprogram.yaml.j2') | from_yaml }}"
+  register: xdp_apply
+
+- name: Mark shield applied
+  ansible.builtin.set_fact:
+    shield_applied: true
+    shield_changed: "{{ xdp_apply.changed | default(true) }}"

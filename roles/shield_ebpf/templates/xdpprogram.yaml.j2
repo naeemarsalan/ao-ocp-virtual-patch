@@ -4,6 +4,7 @@ metadata:
   name: shield-{{ cve_id | lower | replace('_', '-') }}
   labels:
     shield.lightwell.io/cve: "{{ cve_id }}"
+    shield.lightwell.io/expires: "{{ expires_at | regex_replace('[:+]', '.') }}"
 spec:
   bpffunctionname: shield_filter
   bytecode:

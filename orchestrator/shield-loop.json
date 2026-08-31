@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0.0",
   "name": "Lightwell Shield Loop",
-  "description": "ACS alert webhook -> impact analysis (AAP) -> risk gate -> approval -> deploy shield (AAP). Native AO approvals replace AAP workflow approval nodes.",
+  "description": "ACS alert webhook -> impact analysis (AAP) -> risk gate -> auto-approve gate (load-tested templates) or human approval -> deploy shield (AAP).",
   "triggers": [
     {
       "id": "acs_webhook",
@@ -31,7 +31,7 @@
       "settings": {
         "timeout": 900,
         "retry_policy": {
-          "max_retries": 1
+          "max_retries": 0
         }
       }
     },
@@ -66,13 +66,43 @@
         "job_template_name": "lightwell-deploy-shield",
         "organization_name": "Default",
         "extra_vars": {
-          "shield_request": "${impact_analysis.artifacts.shield_request}"
+          "shield_request": "${impact_analysis.artifacts.shield_request}",
+          "approved_by": "${shield_approval.decided_by}"
         }
       },
       "settings": {
         "timeout": 900,
         "retry_policy": {
-          "max_retries": 1
+          "max_retries": 0
+        }
+      }
+    },
+    {
+      "id": "auto_gate",
+      "name": "Auto-approve eligible?",
+      "type": "condition",
+      "parameters": {
+        "condition": "${impact_analysis.artifacts.auto_approved} == \"yes\""
+      }
+    },
+    {
+      "id": "deploy_shield_auto",
+      "name": "Deploy shield (auto-approved)",
+      "type": "aap_job_template",
+      "parameters": {
+        "integration_id": "14650de2-d59e-44bb-aa7c-c54c6fa4b9e1",
+        "credential_id": "fdb7657a-1c19-4d2d-a65c-9032b2b0e245",
+        "job_template_name": "lightwell-deploy-shield",
+        "organization_name": "Default",
+        "extra_vars": {
+          "shield_request": "${impact_analysis.artifacts.shield_request}",
+          "approved_by": "auto-approve-policy"
+        }
+      },
+      "settings": {
+        "timeout": 900,
+        "retry_policy": {
+          "max_retries": 0
         }
       }
     }
@@ -88,8 +118,18 @@
     },
     {
       "from": "risk_gate",
-      "to": "shield_approval",
+      "to": "auto_gate",
       "from_port": "true"
+    },
+    {
+      "from": "auto_gate",
+      "to": "deploy_shield_auto",
+      "from_port": "true"
+    },
+    {
+      "from": "auto_gate",
+      "to": "shield_approval",
+      "from_port": "false"
     },
     {
       "from": "shield_approval",

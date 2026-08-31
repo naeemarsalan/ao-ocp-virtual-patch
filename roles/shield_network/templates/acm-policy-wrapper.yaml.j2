@@ -1,5 +1,8 @@
 # RHACM Policy wrapper: propagates the shield to every managed cluster
 # matched by the placement, with compliance reporting per cluster.
+# The manifest is spliced with indent(first=True) at column 0 so the first
+# line is indented too — an inline expression after "objectDefinition:" renders
+# invalid YAML because Jinja's indent filter skips the first line.
 apiVersion: policy.open-cluster-management.io/v1
 kind: Policy
 metadata:
@@ -21,4 +24,5 @@ spec:
           severity: critical
           object-templates:
             - complianceType: musthave
-              objectDefinition: {{ shield_manifest | to_nice_yaml(indent=2) | indent(16) }}
+              objectDefinition:
+{{ shield_manifest | to_nice_yaml(indent=2) | indent(16, true) }}

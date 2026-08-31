@@ -1,14 +1,16 @@
-# OpenShift EgressFirewall: block egress from affected namespaces so a
+# OpenShift EgressFirewall: block egress from an affected namespace so a
 # compromised workload cannot reach C2 / exfiltrate while unpatched.
-# One EgressFirewall per namespace (OVN-K constraint) — loop handled by caller
-# via first affected namespace; extend to loop for multi-namespace CVEs.
+# OVN-K requires the name "default" and allows one EgressFirewall per
+# namespace — the task loops this template per affected namespace and refuses
+# to overwrite one it does not own.
 apiVersion: k8s.ovn.org/v1
 kind: EgressFirewall
 metadata:
   name: default
-  namespace: "{{ (shield_request.workloads | first).namespace }}"
+  namespace: "{{ shield_target_namespace }}"
   labels:
     shield.lightwell.io/cve: "{{ cve_id }}"
+    shield.lightwell.io/expires: "{{ expires_at | regex_replace('[:+]', '.') }}"
 spec:
   egress:
     - type: Allow

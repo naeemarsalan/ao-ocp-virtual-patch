@@ -22,11 +22,12 @@ tier_multipliers:
   dev: 1.0
 
 # --- Approval policy ---
-# Shield template types allowed to bypass the AAP approval node when
-# risk score >= risk_thresholds.critical. Only load-tested templates here.
+# Shield template types allowed to take the orchestrator's auto-approve
+# branch when risk score >= risk_thresholds.critical. Only load-tested
+# templates here. ANP-isolate deliberately stays human-gated: it cuts all
+# cross-namespace ingress to the affected namespaces.
 auto_approve_shield_types:
   - egress-deny
-  - admin-network-policy-isolate
 
 # --- Shield lifecycle ---
 shield_max_ttl_days: 30
@@ -44,6 +45,10 @@ enable_ebpf_shields: false # requires bpfman-operator + signed bytecode images
 acs_api_url: "https://central-stackrox.apps.cluster.example.com"
 # acs_api_token via AAP credential / ANSIBLE_VAULT, never in this file
 ebpf_bytecode_registry: "quay.io/your-org/shield-ebpf"
+# Required when enable_ebpf_shields is on — cosign 2.x keyless verification
+# identity pin for the bytecode images:
+# ebpf_cosign_identity: "https://github.com/your-org/shield-ebpf/.github/workflows/build.yml@refs/heads/main"
+# ebpf_cosign_issuer: "https://token.actions.githubusercontent.com"
 
 # --- VEX governance ---
 vex_asserters: # identities allowed to sign asserted (non-inherited) VEX

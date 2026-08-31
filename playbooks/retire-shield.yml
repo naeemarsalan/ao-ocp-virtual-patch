@@ -1,12 +1,22 @@
 ---
 # Two modes:
-#   remediation event (cve_id set): verify fix rolled out, remove that shield.
-#   sweep=true (AAP schedule): find shields past TTL, escalate — never extend.
+#   remediation event (ao_event.remediation present): verify the fix really
+#     rolled out (status must be "deployed"; ACS re-check when configured),
+#     then remove that CVE's shield.
+#   sweep (scheduled trigger, no remediation in the event): find shields older
+#     than shield_max_ttl_days across ALL shield kinds and escalate — never
+#     silently extend or auto-remove on TTL.
 - name: Retire or escalate shields
   hosts: localhost
   gather_facts: false
   vars_files:
     - "{{ playbook_dir }}/../group_vars/all.yml"
+  vars:
+    shield_kinds:
+      - {api: policy.networking.k8s.io/v1alpha1, kind: AdminNetworkPolicy}
+      - {api: k8s.ovn.org/v1, kind: EgressFirewall}
+      - {api: bpfman.io/v1alpha1, kind: XdpProgram}
+      - {api: policy.open-cluster-management.io/v1, kind: Policy}
 
   tasks:
     # AO passes the raw trigger output as ao_event: a remediation webhook body
@@ -15,18 +25,37 @@
       when: ao_event is defined
       ansible.builtin.set_fact:
         cve_id: "{{ ao_event.remediation.cve_id if ao_event.remediation.cve_id is defined else omit }}"
+        remediation_status: "{{ ao_event.remediation.status | default('') }}"
         sweep: "{{ ao_event.remediation.cve_id is not defined }}"
 
     # ---------- targeted retirement ----------
     - name: Retire shield for remediated CVE
       when: cve_id is defined
       block:
+        - name: Validate CVE id
+          ansible.builtin.assert:
+            that:
+              - cve_id is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
+            fail_msg: "'{{ cve_id }}' is not a CVE id."
+
+        - name: Refuse retirement without a deployed remediation
+          ansible.builtin.fail:
+            msg: >-
+              Remediation event for {{ cve_id }} has status
+              '{{ remediation_status | default('missing') }}', not 'deployed'.
+              Shields are only retired for verified-deployed fixes.
+          when:
+            - remediation_status is defined
+            - remediation_status != 'deployed'
+
         - name: Confirm no running workload still carries the vulnerable version
           ansible.builtin.uri:
             url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
             headers:
               Authorization: "Bearer {{ acs_api_token }}"
+            validate_certs: "{{ acs_validate_certs | default(true) }}"
           register: still_affected
+          no_log: true
           when: acs_api_token is defined
 
         - name: Abort retirement — vulnerable workloads remain
@@ -45,41 +74,63 @@
             kind: "{{ item.kind }}"
             label_selectors:
               - "shield.lightwell.io/cve={{ cve_id }}"
-          loop:
-            - {api: policy.networking.k8s.io/v1alpha1, kind: AdminNetworkPolicy}
-            - {api: k8s.ovn.org/v1, kind: EgressFirewall}
-            - {api: bpfman.io/v1alpha1, kind: XdpProgram}
-            - {api: policy.open-cluster-management.io/v1, kind: Policy}
-          failed_when: false
+          loop: "{{ shield_kinds }}"
+          loop_control:
+            label: "{{ item.kind }}"
+          register: del_res
+          # Tolerate only CRDs that are not installed on this cluster (bpfman,
+          # ACM); a real delete failure (RBAC, timeout) must fail the run so
+          # we never write a shield-retired entry for a shield still standing.
+          failed_when: >-
+            del_res is failed
+            and 'Failed to find exact match' not in (del_res.msg | default(''))
+            and 'was not found' not in (del_res.msg | default(''))
 
         - name: Close ledger entry
           ansible.builtin.include_role:
             name: ledger
           vars:
-            ledger_event: {cve: "{{ cve_id }}", action: shield-retired}
+            ledger_event:
+              cve: "{{ cve_id }}"
+              action: shield-retired
+              verified: "{{ 'acs' if acs_api_token is defined else 'unverified-no-acs' }}"
 
     # ---------- TTL sweep ----------
     - name: Sweep for expired shields
       when: sweep | default(false) | bool
       block:
-        - name: List active shield ANPs
+        - name: List active shields of every kind
           kubernetes.core.k8s_info:
-            api_version: policy.networking.k8s.io/v1alpha1
-            kind: AdminNetworkPolicy
+            api_version: "{{ item.api }}"
+            kind: "{{ item.kind }}"
             label_selectors: ["shield.lightwell.io/cve"]
-          register: active_shields
+          loop: "{{ shield_kinds }}"
+          loop_control:
+            label: "{{ item.kind }}"
+          register: shield_lists
+          failed_when: false
 
-        - name: Escalate shields past max TTL (page a human; do not remove)
+        - name: Collect shields past max TTL
+          ansible.builtin.set_fact:
+            expired_shields: >-
+              {{ shield_lists.results
+                 | map(attribute='resources', default=[]) | flatten
+                 | selectattr('metadata.creationTimestamp', 'defined')
+                 | selectattr('metadata.creationTimestamp', 'lt',
+                     '%Y-%m-%dT%H:%M:%SZ' | strftime(
+                       now(utc=true).timestamp()
+                       - (shield_max_ttl_days | int) * 86400, utc=true))
+                 | list }}
+
+        - name: Escalate shields past max TTL (page a human; never auto-extend)
           ansible.builtin.include_role:
             name: ledger
           vars:
             ledger_event:
               cve: "{{ item.metadata.labels['shield.lightwell.io/cve'] }}"
               action: ttl-expired-escalation
-          loop: "{{ active_shields.resources | default([]) }}"
-          when: >-
-            (item.metadata.creationTimestamp | to_datetime('%Y-%m-%dT%H:%M:%SZ')
-             + (shield_max_ttl_days | int) * 86400 | to_datetime('%s'))
-            is defined
+              shield_name: "{{ item.metadata.name }}"
+              created: "{{ item.metadata.creationTimestamp }}"
+          loop: "{{ expired_shields }}"
           loop_control:
             label: "{{ item.metadata.name }}"

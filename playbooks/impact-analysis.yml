@@ -8,9 +8,21 @@
   vars_files:
     - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
-    cve_id: "{{ acs_alert.policy.name | default(manual_cve_id) }}"
+    # Prefer an explicit CVE field; RHACS alert.policy.name is the POLICY
+    # title, not a CVE id, so it is only a last resort for demo payloads.
+    cve_id: >-
+      {{ acs_alert.cve
+         | default(acs_alert.policy.name | default(manual_cve_id | default(''))) }}
 
   tasks:
+    - name: Validate CVE id (also blocks manifest/label/path injection downstream)
+      ansible.builtin.assert:
+        that:
+          - cve_id is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
+        fail_msg: >-
+          '{{ cve_id }}' is not a CVE id. Send the CVE in alert.cve; RHACS
+          policy names are not usable as identifiers.
+
     - name: Pull affected deployments for this CVE from ACS
       when: acs_api_token is defined
       block:
@@ -21,13 +33,16 @@
               Authorization: "Bearer {{ acs_api_token }}"
             validate_certs: "{{ acs_validate_certs | default(true) }}"
           register: acs_workloads
+          no_log: true
 
-        - name: Filter out workloads with an applicable VEX not_affected statement
+        - name: Drop only workloads with an applicable VEX not_affected statement
           ansible.builtin.set_fact:
             affected_workloads: >-
-              {{ acs_workloads.json.workloads | default([])
-                 | rejectattr('vex_status', 'defined')
-                 | list }}
+              {{ (acs_workloads.json.workloads | default([])
+                  | selectattr('vex_status', 'undefined') | list)
+                 + (acs_workloads.json.workloads | default([])
+                    | selectattr('vex_status', 'defined')
+                    | rejectattr('vex_status', 'equalto', 'not_affected') | list) }}
 
     - name: DEMO MODE — no ACS configured, take workloads from the alert payload
       # Real deployments must configure acs_api_url/acs_api_token; this path
@@ -49,7 +64,7 @@
         # Artifacts must exist on every exit path — the orchestrator's risk
         # gate reads ${impact_analysis.artifacts.risk_score} unconditionally.
         - ansible.builtin.set_stats:
-            data: {risk_score: "0", shield_type: none, auto_approved: false}
+            data: {risk_score: "0", shield_type: none, auto_approved: "no"}
         - ansible.builtin.meta: end_play
 
     - name: Compute composite risk score
@@ -70,7 +85,7 @@
             data:
               risk_score: "{{ risk_score }}"
               shield_type: none
-              auto_approved: false
+              auto_approved: "no"
         - ansible.builtin.meta: end_play
 
     - name: Select shield template
@@ -80,10 +95,14 @@
              else 'admin-network-policy-isolate' }}
 
     - name: Determine approval path
+      # Emitted as the strings "yes"/"no" so the orchestrator's condition node
+      # can compare deterministically (== "yes"), independent of Jinja
+      # native-type settings.
       ansible.builtin.set_fact:
         auto_approved: >-
-          {{ risk_score | float >= risk_thresholds.critical | float
-             and shield_type in auto_approve_shield_types }}
+          {{ 'yes' if (risk_score | float >= risk_thresholds.critical | float
+                       and shield_type in auto_approve_shield_types)
+             else 'no' }}
 
     - name: Expose results as job artifacts for the orchestrator
       # Automation Orchestrator reads these from the AAP job output and feeds

@@ -1,18 +1,66 @@
 ---
-# Renders the shield manifest; wraps in an ACM Policy when fleet_mode is on
+# Applies the shield manifest(s); wraps in an ACM Policy when fleet_mode is on
 # so RHACM propagates and reports compliance across the fleet.
-- name: Render shield manifest
-  ansible.builtin.set_fact:
-    shield_manifest: "{{ lookup('template', shield_type + '.yaml.j2') | from_yaml }}"
+# Sets shield_applied: true only after a manifest actually lands.
+- name: Apply namespace-selecting shield (ANP)
+  when: shield_type == 'admin-network-policy-isolate'
+  block:
+    - name: Render ANP manifest
+      ansible.builtin.set_fact:
+        shield_manifest: "{{ lookup('template', 'admin-network-policy-isolate.yaml.j2') | from_yaml }}"
 
-- name: Apply shield directly (single cluster)
-  kubernetes.core.k8s:
-    state: present
-    definition: "{{ shield_manifest }}"
-  when: not (fleet_mode | bool)
+    - name: Apply ANP directly (single cluster)
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ shield_manifest }}"
+      register: anp_apply
+      when: not (fleet_mode | bool)
 
-- name: Apply shield as ACM Policy (fleet)
-  kubernetes.core.k8s:
-    state: present
-    definition: "{{ lookup('template', 'acm-policy-wrapper.yaml.j2') | from_yaml }}"
-  when: fleet_mode | bool
+    - name: Apply ANP as ACM Policy (fleet)
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('template', 'acm-policy-wrapper.yaml.j2') | from_yaml }}"
+      when: fleet_mode | bool
+
+    - name: Mark shield applied
+      ansible.builtin.set_fact:
+        shield_applied: true
+        shield_changed: "{{ anp_apply.changed | default(true) }}"
+
+- name: Apply per-namespace egress shields (EgressFirewall)
+  when: shield_type == 'egress-deny'
+  block:
+    - name: Check for pre-existing EgressFirewalls we do not own
+      kubernetes.core.k8s_info:
+        api_version: k8s.ovn.org/v1
+        kind: EgressFirewall
+        name: default
+        namespace: "{{ item }}"
+      loop: "{{ shield_request.workloads | map(attribute='namespace') | unique | list }}"
+      register: existing_ef
+
+    - name: Refuse to clobber a foreign EgressFirewall
+      ansible.builtin.fail:
+        msg: >-
+          Namespace {{ item.item }} already has an EgressFirewall not managed
+          by lightwell-shield; refusing to overwrite it.
+      loop: "{{ existing_ef.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: >-
+        item.resources | length > 0
+        and 'shield.lightwell.io/cve' not in (item.resources[0].metadata.labels | default({}))
+
+    - name: Apply EgressFirewall per affected namespace
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('template', 'egress-deny.yaml.j2') | from_yaml }}"
+      vars:
+        shield_target_namespace: "{{ item }}"
+      loop: "{{ shield_request.workloads | map(attribute='namespace') | unique | list }}"
+      register: ef_apply
+
+    - name: Mark shield applied
+      ansible.builtin.set_fact:
+        shield_applied: true
+        shield_changed: "{{ ef_apply.results | map(attribute='changed') | select | list | length > 0 }}"

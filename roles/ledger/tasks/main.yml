@@ -1,18 +1,56 @@
 ---
-# Append-only audit trail: one YAML file per CVE under ledger/.
-# Commit via your GitOps flow — git history is the compliance evidence
-# (DORA / NIS2 compensating-control record: what shield, when, who approved).
-- name: Ensure ledger directory exists
-  ansible.builtin.file:
-    path: "{{ ledger_dir }}"
-    state: directory
-    mode: "0755"
-
-- name: Append ledger entry
-  ansible.builtin.lineinfile:
-    path: "{{ ledger_dir }}/{{ ledger_event.cve | lower }}.yml"
-    create: true
-    mode: "0644"
-    line: >-
-      - {ts: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime }}",
+# Append-only audit trail (DORA/NIS2 compensating-control evidence: what
+# shield, when, who approved). Primary backend: a ConfigMap per CVE in the
+# shield namespace — durable across execution-environment pods. Falls back to
+# a local file when no cluster credential is present (e.g. ad-hoc dev runs).
+- name: Build ledger entry
+  ansible.builtin.set_fact:
+    # cve_id is regex-validated by callers; sanitize again anyway so a bad
+    # value can never traverse paths or break ConfigMap key syntax.
+    ledger_key: "{{ ledger_event.cve | lower | regex_replace('[^a-z0-9._-]', '') }}"
+    ledger_line: >-
+      - {ts: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(utc=true) }}",
          {% for k, v in ledger_event.items() %}{{ k }}: {{ v | to_json }}{{ ", " if not loop.last }}{% endfor %}}
+
+- name: Persist entry to cluster ConfigMap
+  when: lookup('env', 'K8S_AUTH_API_KEY') | length > 0
+  block:
+    - name: Read existing ledger ConfigMap
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: "lightwell-ledger-{{ ledger_key }}"
+        namespace: "{{ shield_namespace }}"
+      register: ledger_cm
+
+    - name: Append entry
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: "lightwell-ledger-{{ ledger_key }}"
+            namespace: "{{ shield_namespace }}"
+            labels:
+              app.kubernetes.io/part-of: lightwell-shield
+          data:
+            entries.yml: |-
+              {{ (ledger_cm.resources[0].data['entries.yml'] | default('')) }}
+              {{ ledger_line }}
+
+- name: Persist entry to local file (no cluster credential)
+  when: lookup('env', 'K8S_AUTH_API_KEY') | length == 0
+  block:
+    - name: Ensure ledger directory exists
+      ansible.builtin.file:
+        path: "{{ ledger_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Append ledger entry
+      ansible.builtin.lineinfile:
+        path: "{{ ledger_dir }}/{{ ledger_key }}.yml"
+        create: true
+        mode: "0644"
+        line: "{{ ledger_line }}"

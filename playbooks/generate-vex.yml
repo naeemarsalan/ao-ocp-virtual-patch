@@ -1,18 +1,20 @@
 ---
 # VEX handling, Ansible-driven:
-#   - inherited: Red Hat CSAF/VEX for shipped content — passed through and
-#     attached automatically (no human gate).
+#   - inherited: Red Hat CSAF/VEX for shipped content — fetched and attached
+#     automatically (no human gate). Requires ACS to enumerate affected images.
 #   - asserted: "not_affected" claims for your own app layers — rendered as a
-#     draft and gated behind an AAP approval node; signer must be in
-#     vex_asserters. Never auto-published.
-# Run modes: advisory event (from rulebook) or per-image (from Tekton).
+#     DRAFT only. A human listed in vex_asserters must review and sign it;
+#     no automated gate exists yet, so nothing here publishes an assertion.
+# Run modes: advisory event (from the orchestrator) or per-image (from Tekton).
 - name: Generate and attach VEX attestations
   hosts: localhost
   gather_facts: false
   vars_files:
     - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
-    vex_dir: "{{ playbook_dir }}/../vex"
+    # AAP execution environments mount the project read-only; default to a
+    # writable path (mirror of the ledger_dir workaround).
+    vex_dir: "{{ lookup('env', 'LIGHTWELL_VEX_DIR') | default('/tmp/lightwell-vex', true) }}"
 
   tasks:
     - name: Ensure VEX working directory
@@ -29,30 +31,42 @@
       when: advisory is defined
       failed_when: false
 
-    - name: Build image inventory that includes the affected component
-      ansible.builtin.uri:
-        url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ advisory.cve }}"
-        headers:
-          Authorization: "Bearer {{ acs_api_token }}"
-      register: affected
-      when: advisory is defined
+    - name: Attach inherited VEX to affected images (requires ACS)
+      when:
+        - advisory is defined
+        - acs_api_token is defined
+      block:
+        - name: Build image inventory that includes the affected component
+          ansible.builtin.uri:
+            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ advisory.cve }}"
+            headers:
+              Authorization: "Bearer {{ acs_api_token }}"
+            validate_certs: "{{ acs_validate_certs | default(true) }}"
+          register: affected
+          no_log: true
 
-    - name: Attach inherited VEX to each affected image in the registry
-      ansible.builtin.command:
-        argv:
-          - cosign
-          - attest
-          - --predicate
-          - "{{ vex_dir }}/{{ advisory.cve | lower }}-inherited.json"
-          - --type
-          - openvex
-          - "{{ item.image }}"
-      loop: "{{ affected.json.workloads | default([]) | map(attribute='image') | unique | map('community.general.dict_kv', 'image') | list }}"
-      loop_control:
-        label: "{{ item.image }}"
-      when: advisory is defined
-      register: attach_result
-      changed_when: attach_result.rc == 0
+        - name: Attach inherited VEX to each affected image in the registry
+          ansible.builtin.command:
+            argv:
+              - cosign
+              - attest
+              - --predicate
+              - "{{ vex_dir }}/{{ advisory.cve | lower }}-inherited.json"
+              - --type
+              - openvex
+              - "{{ item }}"
+          loop: "{{ affected.json.workloads | default([]) | map(attribute='image') | unique | list }}"
+          register: attach_result
+          changed_when: attach_result.rc == 0
+
+    - name: Note skipped attach when ACS is not configured
+      ansible.builtin.debug:
+        msg: >-
+          acs_api_token not configured — inherited VEX fetched to {{ vex_dir }}
+          but not attached to images (no inventory source).
+      when:
+        - advisory is defined
+        - acs_api_token is not defined
 
     - name: Render asserted-VEX draft for human review (never auto-signed)
       ansible.builtin.copy:

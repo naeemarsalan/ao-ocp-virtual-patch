@@ -1,0 +1,82 @@
+# Enforcement identity for the shield playbooks. Deliberately scoped:
+# no cluster-admin, no pod exec, no secrets. The AAP "Bearer Token"
+# credential lightwell-hammer-k8s wraps this ServiceAccount's token.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lightwell-shield
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lightwell-shield-automation
+  namespace: lightwell-shield
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: lightwell-shield-manager
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, patch, update]
+  - apiGroups: [policy.networking.k8s.io]
+    resources: [adminnetworkpolicies]
+    verbs: ["*"]
+  - apiGroups: [k8s.ovn.org]
+    resources: [egressfirewalls]
+    verbs: ["*"]
+  - apiGroups: [bpfman.io]
+    resources: [xdpprograms]
+    verbs: ["*"]
+  - apiGroups: [policy.open-cluster-management.io]
+    resources: [policies]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: lightwell-shield-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: lightwell-shield-manager
+subjects:
+  - kind: ServiceAccount
+    name: lightwell-shield-automation
+    namespace: lightwell-shield
+---
+# Ledger ConfigMaps live only in the shield namespace — namespaced Role,
+# not part of the ClusterRole.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lightwell-ledger-writer
+  namespace: lightwell-shield
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lightwell-ledger-writer
+  namespace: lightwell-shield
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lightwell-ledger-writer
+subjects:
+  - kind: ServiceAccount
+    name: lightwell-shield-automation
+    namespace: lightwell-shield
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: lightwell-shield-automation-token
+  namespace: lightwell-shield
+  annotations:
+    kubernetes.io/service-account.name: lightwell-shield-automation
+type: kubernetes.io/service-account-token
