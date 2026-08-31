@@ -34,8 +34,7 @@
         "job_template_name": "lightwell-retire-shield",
         "organization_name": "Default",
         "extra_vars": {
-          "cve_id": "{{ trigger.body.remediation.cve_id | default('') }}",
-          "sweep": "{{ trigger.body.remediation is not defined }}"
+          "ao_event": "${trigger}"
         }
       },
       "settings": {

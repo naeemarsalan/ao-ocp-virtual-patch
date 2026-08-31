@@ -25,7 +25,7 @@
         "job_template_name": "lightwell-impact-analysis",
         "organization_name": "Default",
         "extra_vars": {
-          "acs_alert": "{{ trigger.body.alert }}"
+          "acs_alert": "${trigger.alert}"
         }
       },
       "settings": {
@@ -40,7 +40,7 @@
       "name": "Shield required?",
       "type": "condition",
       "parameters": {
-        "condition": "{{ nodes.impact_analysis.output.risk_score | float >= 20 }}"
+        "condition": "${impact_analysis.artifacts.risk_score} >= 20"
       }
     },
     {
@@ -48,7 +48,7 @@
       "name": "Approve virtual patch shield",
       "type": "approval",
       "parameters": {
-        "prompt": "Deploy virtual patch shield for {{ trigger.body.alert.policy.name }} (risk score {{ nodes.impact_analysis.output.risk_score }})? Shield type: {{ nodes.impact_analysis.output.shield_type }}. Auto-retires when remediation verified; hard TTL 30 days.",
+        "prompt": "Deploy virtual patch shield for ${trigger.alert.policy.name} (risk score ${impact_analysis.artifacts.risk_score}, shield type ${impact_analysis.artifacts.shield_type})? Auto-retires when remediation is verified; hard TTL 30 days.",
         "approver_groups": [
           "security-ops"
         ],
@@ -66,7 +66,7 @@
         "job_template_name": "lightwell-deploy-shield",
         "organization_name": "Default",
         "extra_vars": {
-          "shield_request": "{{ nodes.impact_analysis.output.shield_request }}"
+          "shield_request": "${impact_analysis.artifacts.shield_request}"
         }
       },
       "settings": {

@@ -9,6 +9,14 @@
     - "{{ playbook_dir }}/../group_vars/all.yml"
 
   tasks:
+    # AO passes the raw trigger output as ao_event: a remediation webhook body
+    # carries .remediation; a scheduled TTL-sweep tick does not.
+    - name: Derive mode from orchestrator event
+      when: ao_event is defined
+      ansible.builtin.set_fact:
+        cve_id: "{{ ao_event.remediation.cve_id if ao_event.remediation.cve_id is defined else omit }}"
+        sweep: "{{ ao_event.remediation.cve_id is not defined }}"
+
     # ---------- targeted retirement ----------
     - name: Retire shield for remediated CVE
       when: cve_id is defined
