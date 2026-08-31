@@ -55,11 +55,22 @@ ansible-playbook playbooks/impact-analysis.yml -e manual_cve_id=CVE-2026-12345
 ansible-playbook playbooks/retire-shield.yml -e sweep=true
 ```
 
-## Deployed state (hammer AO, 2026-08-31)
+## Deployed state (hammer AO, 2026-08-31) — E2E VERIFIED
 
-- AO project `lightwell-shield` (`1ece68b8`), workflows published at v2:
-  Shield Loop `40472fcf` (webhook `lightwell-acs-alerts`), Retirement
-  `a0bdbdcc` (webhook `lightwell-remediation-events` + 6h TTL sweep).
+Full loop validated live: test ACS alert → impact analysis (risk 117.6) →
+approval gate → ANP `shield-cve-2026-77777` applied on hammer → remediation
+event → shield removed.
+
+- AO project `lightwell-shield` (`1ece68b8`): Shield Loop `40472fcf` (v5,
+  webhook `lightwell-acs-alerts`), Retirement `a0bdbdcc` (v3, webhook
+  `lightwell-remediation-events` + 6h TTL sweep).
+- AAP (org Default): project `lightwell-shield` (#163, this repo), job
+  templates #164/#165/#166, inventory `lightwell-localhost` (#13), K8s
+  credential `lightwell-hammer-k8s` (SA `lightwell-shield-automation`,
+  ClusterRole `lightwell-shield-manager`).
+- AO expression syntax: `${trigger.*}` / `${<node_id>.artifacts.*}`;
+  condition edges need `from_port: "true"`, approval edges
+  `from_port: "approved"`.
 - AAP credential `lightwell-aap-admin` (`fdb7657a`) scoped to the project;
   integration = global AAP integration (`14650de2`).
 - Webhook auth: service account `lightwell-acs-webhook` (`4626f4c4`),
