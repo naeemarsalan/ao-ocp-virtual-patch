@@ -64,7 +64,7 @@
         # Artifacts must exist on every exit path — the orchestrator's risk
         # gate reads ${impact_analysis.artifacts.risk_score} unconditionally.
         - ansible.builtin.set_stats:
-            data: {risk_score: "0", shield_type: none, auto_approved: "no"}
+            data: {risk_score: "0", shield_type: none, auto_approved: manual}
         - ansible.builtin.meta: end_play
 
     - name: Compute composite risk score
@@ -85,7 +85,7 @@
             data:
               risk_score: "{{ risk_score }}"
               shield_type: none
-              auto_approved: "no"
+              auto_approved: manual
         - ansible.builtin.meta: end_play
 
     - name: Select shield template
@@ -96,13 +96,13 @@
 
     - name: Determine approval path
       # Emitted as the strings "yes"/"no" so the orchestrator's condition node
-      # can compare deterministically (== "yes"), independent of Jinja
-      # native-type settings.
+      # can compare deterministically (== "auto") — values chosen so YAML
+      # 1.1 truthiness coercion in set_stats cannot mangle them.
       ansible.builtin.set_fact:
         auto_approved: >-
-          {{ 'yes' if (risk_score | float >= risk_thresholds.critical | float
-                       and shield_type in auto_approve_shield_types)
-             else 'no' }}
+          {{ 'auto' if (risk_score | float >= risk_thresholds.critical | float
+                        and shield_type in auto_approve_shield_types)
+             else 'manual' }}
 
     - name: Expose results as job artifacts for the orchestrator
       # Automation Orchestrator reads these from the AAP job output and feeds

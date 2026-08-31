@@ -82,7 +82,7 @@
       "name": "Auto-approve eligible?",
       "type": "condition",
       "parameters": {
-        "condition": "${impact_analysis.artifacts.auto_approved} == \"yes\""
+        "condition": "${impact_analysis.artifacts.auto_approved} == \"auto\""
       }
     },
     {
