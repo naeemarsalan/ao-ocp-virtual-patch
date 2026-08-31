@@ -46,6 +46,10 @@
             name: ledger
           vars:
             ledger_event: {cve: "{{ cve_id }}", action: no-impact}
+        # Artifacts must exist on every exit path — the orchestrator's risk
+        # gate reads ${impact_analysis.artifacts.risk_score} unconditionally.
+        - ansible.builtin.set_stats:
+            data: {risk_score: "0", shield_type: none, auto_approved: false}
         - ansible.builtin.meta: end_play
 
     - name: Compute composite risk score
@@ -62,6 +66,11 @@
               cve: "{{ cve_id }}"
               action: no-shield
               risk_score: "{{ risk_score }}"
+        - ansible.builtin.set_stats:
+            data:
+              risk_score: "{{ risk_score }}"
+              shield_type: none
+              auto_approved: false
         - ansible.builtin.meta: end_play
 
     - name: Select shield template
