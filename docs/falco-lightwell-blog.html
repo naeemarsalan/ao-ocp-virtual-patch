@@ -1,0 +1,329 @@
+<title>Falco Gives the Shield Eyes</title>
+<meta name="description" content="How runtime detection turns a vulnerability scanner's guess into a same-minute virtual patch.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  :root {
+    --bg: #f4f5f3;
+    --surface: #ffffff;
+    --surface-2: #eceee9;
+    --ink: #1a1c1a;
+    --ink-2: #4a4f49;
+    --ink-3: #6f746d;
+    --line: #d9dcd5;
+    --accent: #b5541f;      /* signal amber-rust: the exploit / the alert */
+    --accent-soft: #f5e6da;
+    --shield: #1f6f56;      /* calm green: shielded / safe */
+    --shield-soft: #dfeee7;
+    --danger: #a12b26;
+    --danger-soft: #f4dedc;
+    --code-bg: #f1f2ee;
+    --shadow: 0 1px 2px rgba(26,28,26,.06), 0 8px 24px rgba(26,28,26,.05);
+    --maxw: 44rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14161a;
+      --surface: #1c1f24;
+      --surface-2: #23272d;
+      --ink: #e9ece8;
+      --ink-2: #b3b8b1;
+      --ink-3: #868c84;
+      --line: #2e333a;
+      --accent: #e08a4c;
+      --accent-soft: #3a2a1c;
+      --shield: #57b98f;
+      --shield-soft: #17352a;
+      --danger: #e2726c;
+      --danger-soft: #3a1f1e;
+      --code-bg: #191c21;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a;
+    --surface: #1c1f24;
+    --surface-2: #23272d;
+    --ink: #e9ece8;
+    --ink-2: #b3b8b1;
+    --ink-3: #868c84;
+    --line: #2e333a;
+    --accent: #e08a4c;
+    --accent-soft: #3a2a1c;
+    --shield: #57b98f;
+    --shield-soft: #17352a;
+    --danger: #e2726c;
+    --danger-soft: #3a1f1e;
+    --code-bg: #191c21;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35);
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    font-size: 17px; line-height: 1.65; -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 1.4rem; }
+
+  header.masthead {
+    border-bottom: 1px solid var(--line);
+    background:
+      radial-gradient(120% 100% at 85% -20%, var(--accent-soft) 0%, transparent 55%),
+      var(--surface);
+  }
+  .eyebrow {
+    font-family: "IBM Plex Mono", monospace; font-size: .72rem;
+    letter-spacing: .16em; text-transform: uppercase; color: var(--accent);
+    margin: 0 0 1rem;
+  }
+  h1 {
+    font-family: "Fraunces", Georgia, serif; font-weight: 600;
+    font-size: clamp(2.3rem, 6vw, 3.6rem); line-height: 1.04;
+    letter-spacing: -.01em; text-wrap: balance; margin: 0 0 1rem;
+  }
+  .dek {
+    font-size: 1.22rem; color: var(--ink-2); text-wrap: pretty;
+    max-width: 34rem; margin: 0 0 1.8rem;
+  }
+  .meta {
+    display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; align-items: center;
+    font-family: "IBM Plex Mono", monospace; font-size: .78rem;
+    color: var(--ink-3); border-top: 1px solid var(--line);
+    padding: 1rem 0 1.4rem;
+  }
+  .meta b { color: var(--ink-2); font-weight: 500; }
+
+  main { padding: 3rem 0 4rem; }
+  h2 {
+    font-family: "Fraunces", Georgia, serif; font-weight: 600;
+    font-size: 1.7rem; letter-spacing: -.01em; margin: 3rem 0 1rem;
+    text-wrap: balance;
+  }
+  h3 { font-size: 1.05rem; font-weight: 600; margin: 1.6rem 0 .3rem; }
+  p { margin: 0 0 1.1rem; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  strong { font-weight: 600; }
+  .lede { font-size: 1.16rem; color: var(--ink); }
+  .lede::first-letter {
+    font-family: "Fraunces", serif; font-weight: 600; font-size: 3.3rem;
+    float: left; line-height: .78; padding: .34rem .5rem 0 0; color: var(--accent);
+  }
+
+  .callout {
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--accent); border-radius: 4px;
+    padding: 1.1rem 1.3rem; margin: 1.6rem 0; box-shadow: var(--shadow);
+  }
+  .callout .k {
+    font-family: "IBM Plex Mono", monospace; font-size: .72rem;
+    text-transform: uppercase; letter-spacing: .12em; color: var(--accent);
+    margin-bottom: .35rem;
+  }
+  .callout p:last-child { margin-bottom: 0; }
+
+  /* gap cards */
+  .gaps { display: grid; gap: 1rem; margin: 1.6rem 0; }
+  .gap {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 6px; padding: 1.2rem 1.3rem; box-shadow: var(--shadow);
+  }
+  .gap .num {
+    font-family: "IBM Plex Mono", monospace; font-size: .8rem;
+    color: var(--ink-3); letter-spacing: .1em;
+  }
+  .gap h3 { margin: .2rem 0 .5rem; font-size: 1.12rem; }
+  .gap .before { color: var(--ink-2); }
+  .gap .after {
+    margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--line);
+    color: var(--ink); display: flex; gap: .55rem; align-items: baseline;
+  }
+  .gap .after .arrow { color: var(--shield); font-weight: 600; flex: none; }
+
+  /* live timeline */
+  .timeline {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 8px; box-shadow: var(--shadow); overflow: hidden;
+    margin: 1.6rem 0;
+  }
+  .timeline .head {
+    display: flex; align-items: center; gap: .6rem;
+    padding: .8rem 1.2rem; border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+    font-family: "IBM Plex Mono", monospace; font-size: .76rem;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2);
+  }
+  .dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); flex: none; }
+  ol.steps { list-style: none; margin: 0; padding: .4rem 0; }
+  ol.steps li {
+    display: grid; grid-template-columns: 5.5rem 1fr; gap: .8rem;
+    padding: .7rem 1.2rem; border-bottom: 1px solid var(--line);
+  }
+  ol.steps li:last-child { border-bottom: 0; }
+  ol.steps .t {
+    font-family: "IBM Plex Mono", monospace; font-size: .74rem;
+    color: var(--ink-3); padding-top: .12rem;
+  }
+  ol.steps .what { margin: 0; }
+  ol.steps .what b { font-weight: 600; }
+  .pill {
+    display: inline-block; font-family: "IBM Plex Mono", monospace;
+    font-size: .7rem; padding: .12rem .5rem; border-radius: 999px;
+    vertical-align: middle; margin-left: .1rem;
+  }
+  .pill.shield { background: var(--shield-soft); color: var(--shield); }
+  .pill.alert { background: var(--accent-soft); color: var(--accent); }
+  .pill.gate { background: var(--danger-soft); color: var(--danger); }
+
+  code, .mono { font-family: "IBM Plex Mono", monospace; font-size: .86em; }
+  p code, li code { background: var(--code-bg); padding: .08em .35em; border-radius: 3px; }
+  pre {
+    background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px;
+    padding: 1rem 1.1rem; overflow-x: auto; font-size: .82rem; line-height: 1.55;
+    margin: 1.2rem 0;
+  }
+  pre code { background: none; padding: 0; }
+
+  .diagram { margin: 1.8rem 0; overflow-x: auto; }
+  .diagram svg { display: block; min-width: 560px; width: 100%; height: auto; }
+
+  ul.plain { margin: 1rem 0; padding-left: 1.2rem; }
+  ul.plain li { margin: .4rem 0; }
+
+  footer {
+    border-top: 1px solid var(--line); padding: 2rem 0 3rem;
+    color: var(--ink-3); font-size: .85rem;
+  }
+  footer .mono { color: var(--ink-2); }
+</style>
+
+<header class="masthead">
+  <div class="wrap" style="padding-top:3rem;">
+    <p class="eyebrow">Lightwell · Shield &amp; Fix · Runtime</p>
+    <h1>Falco gives the shield eyes</h1>
+    <p class="dek">A scanner tells you a workload <em>could</em> be exploited. Falco tells you it's <em>being</em> exploited — and that turns a patch you'd schedule for next week into a shield that lands this minute.</p>
+    <div class="meta">
+      <span><b>Verified live</b> on the hammer lab</span>
+      <span>2026-09-11</span>
+      <span>OpenShift · Falco · Ansible Automation Orchestrator</span>
+    </div>
+  </div>
+</header>
+
+<main>
+<div class="wrap">
+
+  <p class="lede">Every automated security loop has the same blind spot: it acts on <strong>static signal</strong>. A vulnerability scanner says "this image contains a flawed library." A risk score guesses how exposed the workload is. Then a shield goes on — and nothing ever watches whether the exploit was actually attempted, whether the shield stopped it, or whether the fix truly worked. Lightwell's Shield &amp; Fix loop already automates the acting. <strong>Falco is what makes it see.</strong></p>
+
+  <div class="callout">
+    <div class="k">The idea in one line</div>
+    <p>Keep the network shield doing the blocking. Add Falco as the runtime eyes: it reports what's <em>actually happening</em> on the workload, so the loop can shield faster, verify with evidence, and generate policy safely.</p>
+  </div>
+
+  <h2>The three gaps Falco closes</h2>
+
+  <div class="gaps">
+    <div class="gap">
+      <div class="num">01 — SPEED</div>
+      <h3>Exploitation becomes a trigger</h3>
+      <p class="before">Today the loop wakes up when a scanner finds a vulnerable package. That's "patch this week."</p>
+      <div class="after"><span class="arrow">→</span><span>When Falco sees the exploit behavior itself — a Java process suddenly spawning a shell, a web tier reading <code>/etc/shadow</code> — the loop fires with <code>exploit_status: observed</code>, the <strong>highest</strong> risk multiplier. "This week" becomes "this minute."</span></div>
+    </div>
+    <div class="gap">
+      <div class="num">02 — PROOF</div>
+      <h3>Verification backed by evidence</h3>
+      <p class="before">Retiring a shield used to mean trusting that the fix rolled out. If no scanner was connected, the record just read <span class="mono">unverified</span>.</p>
+      <div class="after"><span class="arrow">→</span><span>Falco keeps watching after the shield lands and after the fix ships. No exploit events for N days is <strong>runtime proof</strong> the fix holds; still seeing them behind a shield means the shield is ineffective — escalate.</span></div>
+    </div>
+    <div class="gap">
+      <div class="num">03 — SAFETY</div>
+      <h3>Policy from a CVE, without writing kernel code</h3>
+      <p class="before">"Generate an eBPF policy from the CVE" sounds great until you realize auto-generated kernel code is a terrible idea.</p>
+      <div class="after"><span class="arrow">→</span><span>A CVE's weakness class (its CWE) maps to a <strong>load-tested Falco rule template</strong>; the CVE's details fill in the parameters. You generate <strong>YAML, not C</strong> — Falco already owns the verified probe.</span></div>
+    </div>
+  </div>
+
+  <h2>Watch it happen</h2>
+  <p>This isn't a mock-up. We fired a simulated Falco detection of <strong>Log4Shell (CVE-2021-44228)</strong> at the live loop on the hammer cluster and let it run end to end. Here's the actual sequence, with the real numbers it produced:</p>
+
+  <div class="timeline">
+    <div class="head"><span class="dot"></span> Live run · execution 4395822c · hammer</div>
+    <ol class="steps">
+      <li><span class="t">t+0s</span><p class="what"><b>Falco fires.</b> A payment workload's runtime shows deserialization-RCE behavior. The event carries the CVE tag. <span class="pill alert">exploit observed</span></p></li>
+      <li><span class="t">t+2s</span><p class="what"><b>Bridge → loop.</b> The Falco→AO bridge normalizes it into the same alert the scanner path uses and posts it to the running workflow.</p></li>
+      <li><span class="t">t+20s</span><p class="what"><b>Impact analysis scores it.</b> External, tier-0, actively exploited → <b>risk 73.5</b>, shield type <code>admin-network-policy-isolate</code>.</p></li>
+      <li><span class="t">t+25s</span><p class="what"><b>Held for a human.</b> Namespace isolation is blunt, so the loop pauses at approval — the operator sees "Deserialization RCE exploitation (Falco), risk 73.5." <span class="pill gate">human gate</span></p></li>
+      <li><span class="t">t+40s</span><p class="what"><b>Approved.</b> One click. The ledger records the real approver, not a robot.</p></li>
+      <li><span class="t">t+60s</span><p class="what"><b>Shield lands.</b> <code>AdminNetworkPolicy shield-cve-2021-44228</code> applied on the cluster with a 30-day expiry label. <span class="pill shield">shielded</span></p></li>
+      <li><span class="t">later</span><p class="what"><b>Fix ships, shield retires.</b> A "remediation deployed" event removes the policy and closes the ledger — the shield was always temporary. <span class="pill shield">clean</span></p></li>
+    </ol>
+  </div>
+
+  <p style="color:var(--ink-2);font-size:.95rem;">Every line above is from the actual run: the paused approval, the <span class="mono">risk score 73.5</span>, the ANP named <span class="mono">shield-cve-2021-44228</span>, the ledger entry stamped <span class="mono">approved_by: admin</span>, and its clean retirement. You can reproduce it with one command: <code>demo/demo.sh exploit CVE-2021-44228</code>.</p>
+
+  <h2>How it fits together</h2>
+  <p>The elegant part: Falco needs <strong>no new workflow</strong>. A small bridge normalizes Falco's events into the exact alert contract the loop already speaks, so runtime detection just becomes another way to wake the same machine.</p>
+
+  <div class="diagram" role="img" aria-label="Falco detects exploitation on a workload; the bridge forwards it to the Automation Orchestrator loop, which scores risk, gates on a human, and deploys a network shield.">
+    <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Sans, sans-serif">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--ink-3)"/>
+        </marker>
+      </defs>
+      <!-- workload -->
+      <rect x="16" y="92" width="132" height="66" rx="6" fill="var(--surface)" stroke="var(--danger)" stroke-width="1.5"/>
+      <text x="82" y="118" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)">Workload</text>
+      <text x="82" y="136" text-anchor="middle" font-size="10.5" fill="var(--danger)">being exploited</text>
+      <!-- falco -->
+      <rect x="196" y="92" width="120" height="66" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.5"/>
+      <text x="256" y="118" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)">Falco</text>
+      <text x="256" y="136" text-anchor="middle" font-size="10.5" fill="var(--ink-3)">eBPF · detects</text>
+      <!-- bridge -->
+      <rect x="364" y="92" width="120" height="66" rx="6" fill="var(--surface)" stroke="var(--line)" stroke-width="1.5"/>
+      <text x="424" y="114" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--ink)">Bridge</text>
+      <text x="424" y="132" text-anchor="middle" font-size="10" fill="var(--ink-3)">mints token,</text>
+      <text x="424" y="146" text-anchor="middle" font-size="10" fill="var(--ink-3)">maps to alert</text>
+      <!-- AO loop -->
+      <rect x="532" y="60" width="172" height="130" rx="8" fill="var(--surface-2)" stroke="var(--line)" stroke-width="1.5"/>
+      <text x="618" y="80" text-anchor="middle" font-size="11" font-weight="600" letter-spacing=".05em" fill="var(--ink-2)">SHIELD LOOP</text>
+      <rect x="548" y="90" width="140" height="26" rx="4" fill="var(--surface)" stroke="var(--line)"/>
+      <text x="618" y="107" text-anchor="middle" font-size="10.5" fill="var(--ink)">score risk → 73.5</text>
+      <rect x="548" y="122" width="140" height="26" rx="4" fill="var(--surface)" stroke="var(--danger)"/>
+      <text x="618" y="139" text-anchor="middle" font-size="10.5" fill="var(--ink)">human gate</text>
+      <rect x="548" y="154" width="140" height="26" rx="4" fill="var(--shield-soft)" stroke="var(--shield)"/>
+      <text x="618" y="171" text-anchor="middle" font-size="10.5" fill="var(--shield)">deploy shield</text>
+      <!-- flows -->
+      <path d="M148 125 H196" stroke="var(--ink-3)" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+      <path d="M316 125 H364" stroke="var(--ink-3)" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+      <path d="M484 125 H532" stroke="var(--ink-3)" stroke-width="2" fill="none" marker-end="url(#ah)"/>
+      <!-- shield back to workload -->
+      <path d="M618 190 V214 H82 V158" stroke="var(--shield)" stroke-width="2" fill="none" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+      <text x="350" y="230" text-anchor="middle" font-size="10.5" fill="var(--shield)">network shield protects the workload</text>
+    </svg>
+  </div>
+
+  <p>Why a bridge at all? The orchestrator's webhooks want a bearer token that expires every fifteen minutes, and Falco's forwarder can only send a fixed header. The bridge mints and refreshes that token, translates the event, and — as a bonus — remembers how often it has seen each CVE exploited, which is exactly the signal the retirement step asks for later.</p>
+
+  <h2>The honest caveats</h2>
+  <ul class="plain">
+    <li><strong>Falco detects; it doesn't block.</strong> That's deliberate. Detection is cheap and reversible; blocking is the gated, audited network shield the loop deploys in response.</li>
+    <li><strong>It overlaps with RHACS.</strong> Red Hat's scanner has its own runtime sensor. Falco's edge is the open, community rule language, signed rule distribution, and that many teams already run it. Both feed the same loop.</li>
+    <li><strong>Encrypted traffic is opaque</strong> at the packet layer, which is why the behavioral signals here watch <em>process and syscall</em> activity, not payloads — and why the deepest inspection still belongs at a dedicated security enforcement point.</li>
+    <li><strong>Rules need tuning.</strong> The same "what would this have caught in the last hour?" dry-run that builds confidence before a shield is also how you tune out the noise.</li>
+  </ul>
+
+  <div class="callout" style="border-left-color:var(--shield);">
+    <div class="k" style="color:var(--shield);">The takeaway</div>
+    <p>Scanners tell you what's <em>possible</em>. Falco tells you what's <em>happening</em>. Feed that into a loop that already knows how to shield, gate, and retire — and you get virtual patches that are faster to apply, safer to generate, and provable to remove.</p>
+  </div>
+
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Runtime detection for the Lightwell Shield &amp; Fix loop. Built on OpenShift with Falco, Ansible Automation Orchestrator, and OVN-Kubernetes — no custom operator. Demo verified live; figures are from the actual run on <span class="mono">2026-09-11</span>.</p>
+  </div>
+</footer>
