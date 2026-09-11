@@ -88,11 +88,20 @@ both workers under DiskPressure, ~1800 evicted pods. Root causes:
   and `retentionSize: 15GB`; the pods were recreated to reclaim the disk, and
   failed/evicted pods were purged cluster-wide.
 
+Open item: `ocp-dev-master-1` froze once more ~15 min after its 32Gi restart
+(journal simply stops; ICMP still answered, SSH/console dead — no OOM or
+hung-task lines). Pattern points at the hypervisor/iSCSI layer, not the guest.
+`logSerialConsole: true` is now set on all three masters so the next freeze
+leaves a console log in the virt-launcher pod.
+
 Ops handles for next time:
 
 ```bash
 # hung ocp-dev node -> hard-restart its VM
 virtctl --kubeconfig ~/.kube/config restart -n anaeem-dev ocp-dev-master-2
+# move a VM off a saturated hypervisor (host 80-18 is full on br1 bridge slots)
+virtctl --kubeconfig ~/.kube/config migrate -n anaeem-dev ocp-dev-master-1 \
+  --addedNodeSelector kubernetes.io/hostname=ec-f4-bb-ed-07-a8
 # clear evicted pod debris
 oc delete pods -A --field-selector status.phase=Failed
 ```
