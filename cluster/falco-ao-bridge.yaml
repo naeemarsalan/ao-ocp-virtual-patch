@@ -38,6 +38,11 @@ stringData:
   AO_CLIENT_ID: "nx_sa_REPLACE"
   AO_CLIENT_SECRET: "REPLACE"
   AO_WEBHOOK_PATH: "lightwell-acs-alerts"
+  # TLS: prefer AO_CA_BUNDLE (a mounted CA file path) for a lab cert. Only set
+  # AO_INSECURE_TLS: "true" as a last resort on a throwaway lab route.
+  # AO_CA_BUNDLE: "/etc/ssl/ao-ca.pem"
+  # AO_INSECURE_TLS: "false"
+  # FALCO_DEFAULT_CVSS: "9.0"  # floor when the CVE record isn't enriched yet
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -56,9 +61,15 @@ data:
     CSECRET = os.environ["AO_CLIENT_SECRET"]
     WH = os.environ.get("AO_WEBHOOK_PATH", "lightwell-acs-alerts")
     CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
-    CTX = ssl.create_default_context()
-    CTX.check_hostname = False
-    CTX.verify_mode = ssl.CERT_NONE  # lab route; use a real CA bundle in prod
+    # TLS verification is ON by default — the AO client id/secret and the
+    # bearer token both cross this connection. For a lab route with a
+    # self-signed cert, point AO_CA_BUNDLE at the CA file (preferred), or set
+    # AO_INSECURE_TLS=true to skip verification entirely (never in prod).
+    _ca = os.environ.get("AO_CA_BUNDLE")
+    CTX = ssl.create_default_context(cafile=_ca) if _ca else ssl.create_default_context()
+    if os.environ.get("AO_INSECURE_TLS", "").lower() == "true":
+        CTX.check_hostname = False
+        CTX.verify_mode = ssl.CERT_NONE
     _tok = {"value": None, "exp": 0}
     # Rolling record of exploit-observed events per CVE, so shield retirement can
     # ask "has Falco seen this exploited recently?" as a second verifier.
@@ -91,10 +102,14 @@ data:
         img = f.get("container.image.repository") or ""
         # Runtime exploitation on a live workload: exposure/tier come from the
         # namespace's labels in a real deployment; default conservatively here.
+        # CVSS isn't in a Falco event; use one the rule supplied if present,
+        # else a conservative floor. The real score is enriched from the CVE
+        # record downstream — the observed-exploit multiplier dominates anyway.
+        cvss = float(f.get("cvss", os.environ.get("FALCO_DEFAULT_CVSS", 9.0)))
         return {"alert": {
             "cve": cve,
             "exploit_status": "observed",
-            "cvss": 9.0,
+            "cvss": cvss,
             "policy": {"name": ev.get("rule", "Falco runtime detection"),
                        "severity": ev.get("priority", "CRITICAL")},
             "workloads": [{"namespace": ns, "name": pod, "image": img,

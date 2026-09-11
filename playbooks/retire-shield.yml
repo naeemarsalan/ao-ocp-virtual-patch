@@ -91,11 +91,13 @@
           # this CVE recently, that is runtime evidence the fix holds — useful
           # especially when no ACS Central is configured.
           ansible.builtin.uri:
-            url: "{{ falco_bridge_url }}/events/{{ cve_id }}"
+            url: "{{ falco_bridge_url | default('') }}/events/{{ cve_id }}"
             return_content: true
           register: falco_events
           failed_when: false
-          when: enable_falco_shields | bool
+          when:
+            - enable_falco_shields | bool
+            - falco_bridge_url | default('') | length > 0
 
         - name: Derive Falco verdict
           ansible.builtin.set_fact:

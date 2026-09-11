@@ -13,6 +13,10 @@
 set -euo pipefail
 : "${AO_URL:?source demo/.env first}" "${AO_CLIENT_ID:?}" "${AO_CLIENT_SECRET:?}"
 
+# curl uses -k below: this is a demo/test driver for a lab AO route with a
+# self-signed cert. Do NOT reuse this pattern in production — the token
+# exchange and webhook POST carry the client secret and bearer token.
+
 token() {
   curl -sk -X POST "$AO_URL/api/v1/auth/token" \
     -H "Content-Type: application/x-www-form-urlencoded" \
@@ -40,7 +44,9 @@ case "${1:-}" in
     # installed. exploit_status=observed drives the highest risk multiplier.
     CVE="${2:-CVE-2021-44228}"
     echo "Falco observed exploitation of $CVE — expect: top risk, shield deployed"
-    fire lightwell-acs-alerts "{\"alert\":{\"cve\":\"$CVE\",\"exploit_status\":\"observed\",\"cvss\":9.8,\"policy\":{\"name\":\"Deserialization RCE exploitation (Falco)\",\"severity\":\"CRITICAL\"},\"source\":\"falco\",\"workloads\":[{\"namespace\":\"lightwell-demo\",\"name\":\"pay-svc-7c9\",\"image\":\"quay.io/demo/pay:1.0\",\"exposure\":\"external\",\"tier\":0}]}}"
+    # cvss 9.0 matches the bridge's conservative default (FALCO_DEFAULT_CVSS),
+    # so this simulated shape equals what the real bridge would emit.
+    fire lightwell-acs-alerts "{\"alert\":{\"cve\":\"$CVE\",\"exploit_status\":\"observed\",\"cvss\":9.0,\"policy\":{\"name\":\"Deserialization RCE exploitation (Falco)\",\"severity\":\"CRITICAL\"},\"source\":\"falco\",\"workloads\":[{\"namespace\":\"lightwell-demo\",\"name\":\"pay-svc-7c9\",\"image\":\"quay.io/demo/pay:1.0\",\"exposure\":\"external\",\"tier\":0}]}}"
     echo "-> Approve in the AO UI (unless auto_approve_on_observed_exploit), then: demo/demo.sh status"
     ;;
   auto)
