@@ -31,10 +31,9 @@ ocp-dev                                   hammer
   `AO_INSECURE_TLS=true` (lab AO route). Running on a control-plane node.
 - Falco (helm `falcosecurity/falco`, `driver.kind=modern_ebpf`) + the
   `falco/rules/lightwell-cve-shields.yaml` rules, Falcosidekick → the bridge.
-  Because ocp-dev's control plane was degraded (a down master), a single Falco
-  pod pinned with `nodeName` (`scratchpad .../falco-standalone.yaml`) was used
-  to bypass the stuck DaemonSet controller; native Falco `http_output` posts
-  straight to the bridge.
+  Runs as the normal DaemonSet on every node. (While ocp-dev's control plane
+  was degraded, a temporary `nodeName`-pinned Falco pod stood in for the stuck
+  DaemonSet; it was removed once the cluster recovered — see below.)
 
 **On hammer**
 - AAP K8s bearer-token credential `lightwell-ocp-dev-k8s` (id 33) →
@@ -54,27 +53,46 @@ ocp-dev                                   hammer
   and posting a Falcosidekick-shaped event to the bridge both paused the loop at
   the human gate with risk **202.5** (the new `observed`=3.0 multiplier live).
 
-## Finish the last step (when ocp-dev control plane is healthy)
+- **Live Falco → shield, end to end**: a real `python3 → sh → curl` exec on
+  ocp-dev was caught by Falco (eBPF), auto-forwarded via the bridge
+  (`/events/CVE-2021-44228` count 1) to AO execution `a12ce6f9`, paused at
+  approval `7997ca3f` (risk 202.5), approved, and AAP JT 176 applied
+  `shield-cve-2021-44228` on ocp-dev (ledger `approved_by: admin`). Shield
+  then removed.
 
-The only step blocked by ocp-dev's degraded control plane (exec/pod-create
-timeouts) is the live Falco process auto-forwarding a detection. To complete it:
+## Re-run the live proof
 
 ```bash
 export KUBECONFIG=~/.kube/ocp-dev-admin.kubeconfig
-# ensure the standalone Falco pod is Running (scratchpad falco-standalone.yaml)
-# trigger an exploit syscall on the node Falco watches:
+# trigger an exploit-shaped syscall chain on any node Falco watches:
 oc exec deploy/pay-svc -n lightwell-demo -- \
   python3 -c 'import subprocess; subprocess.run(["sh","-c","curl -s http://x"])'
 # Falco fires "deserialization RCE exploitation" (tag CVE-2021-44228) ->
-# http_output -> bridge -> AO lightwell-ocp-dev-alerts -> approval -> shield.
+# Falcosidekick -> bridge -> AO lightwell-ocp-dev-alerts -> approval -> shield.
 ```
 
 Then approve in AO and confirm: `oc get anp -l shield.lightwell.io/cve=CVE-2021-44228`.
 
-## Known ocp-dev health caveat (2026-09-11)
+## ocp-dev health incident and recovery (2026-09-11)
 
-`ocp-dev-master-0` was NotReady since 01:14 UTC; `kube-controller-manager` and
-etcd were Degraded, both workers under DiskPressure. This blocked DaemonSet/
-Deployment scheduling and made API writes/exec intermittently time out. The
-design is cluster-agnostic; a healthy cluster runs the Falco DaemonSet normally
-(`helm install ... -f cluster/falco-values.yaml`) with no `nodeName` pinning.
+Symptoms: masters flapping NotReady, `kube-controller-manager`/etcd Degraded,
+both workers under DiskPressure, ~1800 evicted pods. Root causes:
+
+- Masters were `u1.xlarge` (4 vCPU / 16Gi) — memory-starved (kswapd thrashing,
+  load 25–40, etcd health checks timing out). **Fix:** resized all three master
+  VMs (KubeVirt, ns `anaeem-dev` on the virt cluster) to `u1.2xlarge`
+  (8 vCPU / 32Gi), rolled one at a time waiting for etcd 3/3 between each.
+- Prometheus (`openshift-monitoring`) stores its TSDB on an emptyDir with no
+  size cap; each replica had grown to ~58Gi and filled `/var` on both workers.
+  **Fix:** `cluster-monitoring-config` now sets `prometheusK8s.retention: 7d`
+  and `retentionSize: 15GB`; the pods were recreated to reclaim the disk, and
+  failed/evicted pods were purged cluster-wide.
+
+Ops handles for next time:
+
+```bash
+# hung ocp-dev node -> hard-restart its VM
+virtctl --kubeconfig ~/.kube/config restart -n anaeem-dev ocp-dev-master-2
+# clear evicted pod debris
+oc delete pods -A --field-selector status.phase=Failed
+```
