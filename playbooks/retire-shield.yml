@@ -86,6 +86,35 @@
             and 'Failed to find exact match' not in (del_res.msg | default(''))
             and 'was not found' not in (del_res.msg | default(''))
 
+        - name: Ask the Falco bridge whether this CVE is still being exploited
+          # Second verifier: if Falco has seen no exploit-observed events for
+          # this CVE recently, that is runtime evidence the fix holds — useful
+          # especially when no ACS Central is configured.
+          ansible.builtin.uri:
+            url: "{{ falco_bridge_url }}/events/{{ cve_id }}"
+            return_content: true
+          register: falco_events
+          failed_when: false
+          when: enable_falco_shields | bool
+
+        - name: Derive Falco verdict
+          ansible.builtin.set_fact:
+            falco_verdict: >-
+              {{ 'falco-quiet'
+                 if (falco_events.json.count | default(0) | int) == 0
+                 else 'falco-still-active' }}
+          when:
+            - enable_falco_shields | bool
+            - falco_events.status | default(0) == 200
+
+        - name: Refuse retirement — Falco still sees active exploitation
+          ansible.builtin.fail:
+            msg: >-
+              Falco reports {{ falco_events.json.count }} exploit events for
+              {{ cve_id }}; the fix has not stopped it. Shield stays.
+          when:
+            - falco_verdict | default('') == 'falco-still-active'
+
         - name: Close ledger entry
           ansible.builtin.include_role:
             name: ledger
@@ -93,7 +122,9 @@
             ledger_event:
               cve: "{{ cve_id }}"
               action: shield-retired
-              verified: "{{ 'acs' if acs_api_token is defined else 'unverified-no-acs' }}"
+              verified: >-
+                {{ 'acs' if acs_api_token is defined
+                   else falco_verdict | default('unverified-no-acs') }}
 
     # ---------- TTL sweep ----------
     - name: Sweep for expired shields

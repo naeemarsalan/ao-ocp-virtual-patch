@@ -3,6 +3,7 @@
 # Usage:
 #   source demo/.env            # AO_URL, AO_CLIENT_ID, AO_CLIENT_SECRET
 #   demo/demo.sh alert          # critical CVE -> holds at human approval
+#   demo/demo.sh exploit [CVE]  # Falco saw it exploited -> top risk, shield
 #   demo/demo.sh auto           # internal tier-0 CVE -> auto-approved egress shield
 #   demo/demo.sh lowrisk        # CVSS 3.1 -> stops at risk gate, no shield
 #   demo/demo.sh retire CVE-ID  # remediation deployed -> shield removed
@@ -31,6 +32,16 @@ case "${1:-}" in
     echo "Firing critical external CVE ($CVE_DEFAULT) — expect: hold at approval"
     fire lightwell-acs-alerts "{\"alert\":{\"cve\":\"$CVE_DEFAULT\",\"policy\":{\"name\":\"Critical fixable CVE\",\"severity\":\"CRITICAL_SEVERITY\"},\"cvss\":9.8,\"exploit_status\":\"public\"}}"
     echo "-> Approve or reject in the AO UI (Approvals), then: demo/demo.sh status"
+    ;;
+  exploit)
+    # Simulate Falco observing active exploitation. The Falco->AO bridge
+    # normalizes a Falcosidekick event into this alert.* shape; here we fire
+    # that normalized shape straight at the loop so it runs without Falco
+    # installed. exploit_status=observed drives the highest risk multiplier.
+    CVE="${2:-CVE-2021-44228}"
+    echo "Falco observed exploitation of $CVE — expect: top risk, shield deployed"
+    fire lightwell-acs-alerts "{\"alert\":{\"cve\":\"$CVE\",\"exploit_status\":\"observed\",\"cvss\":9.8,\"policy\":{\"name\":\"Deserialization RCE exploitation (Falco)\",\"severity\":\"CRITICAL\"},\"source\":\"falco\",\"workloads\":[{\"namespace\":\"lightwell-demo\",\"name\":\"pay-svc-7c9\",\"image\":\"quay.io/demo/pay:1.0\",\"exposure\":\"external\",\"tier\":0}]}}"
+    echo "-> Approve in the AO UI (unless auto_approve_on_observed_exploit), then: demo/demo.sh status"
     ;;
   auto)
     echo "Firing internal tier-0 CVE ($CVE_DEFAULT) — expect: auto-approved EgressFirewall"

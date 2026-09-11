@@ -1,0 +1,188 @@
+---
+# Falco -> Automation Orchestrator bridge.
+#
+# Why this exists: AO webhooks need a service-account bearer token that expires
+# every 900s. Falcosidekick can only send a static header, so it cannot refresh
+# an OAuth token. This tiny service takes Falcosidekick's webhook output, mints
+# (and caches) an AO token, maps the Falco alert into the SAME alert.* contract
+# the Shield Loop already consumes, and forwards it to lightwell-acs-alerts.
+#
+# Field mapping:
+#   Falco rule tags "CVE-YYYY-NNNN"  -> alert.cve
+#   always                           -> alert.exploit_status = "observed"
+#   output_fields k8s.ns.name/pod    -> alert.workloads[0]
+#   rule name                        -> alert.policy.name
+#
+# The AO client id/secret live in a Secret (falco-ao-bridge-creds), never here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lightwell-falco
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: falco-ao-bridge
+  namespace: lightwell-falco
+---
+# Fill these in from demo/.env (the lightwell-acs-webhook service account), then
+# `oc apply`. Do NOT commit real values.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: falco-ao-bridge-creds
+  namespace: lightwell-falco
+type: Opaque
+stringData:
+  AO_URL: "https://REPLACE-with-your-AO-route"
+  AO_CLIENT_ID: "nx_sa_REPLACE"
+  AO_CLIENT_SECRET: "REPLACE"
+  AO_WEBHOOK_PATH: "lightwell-acs-alerts"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-ao-bridge-app
+  namespace: lightwell-falco
+data:
+  bridge.py: |
+    #!/usr/bin/env python3
+    """Falcosidekick webhook -> Automation Orchestrator alert bridge."""
+    import json, os, re, time, urllib.parse, urllib.request, ssl
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    AO_URL = os.environ["AO_URL"].rstrip("/")
+    CID = os.environ["AO_CLIENT_ID"]
+    CSECRET = os.environ["AO_CLIENT_SECRET"]
+    WH = os.environ.get("AO_WEBHOOK_PATH", "lightwell-acs-alerts")
+    CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}")
+    CTX = ssl.create_default_context()
+    CTX.check_hostname = False
+    CTX.verify_mode = ssl.CERT_NONE  # lab route; use a real CA bundle in prod
+    _tok = {"value": None, "exp": 0}
+    # Rolling record of exploit-observed events per CVE, so shield retirement can
+    # ask "has Falco seen this exploited recently?" as a second verifier.
+    _seen = {}  # cve -> {"count": int, "last": epoch}
+
+    def token():
+        if _tok["value"] and time.time() < _tok["exp"] - 30:
+            return _tok["value"]
+        body = urllib.parse.urlencode({
+            "grant_type": "client_credentials",
+            "client_id": CID, "client_secret": CSECRET}).encode()
+        req = urllib.request.Request(
+            f"{AO_URL}/api/v1/auth/token", data=body,
+            headers={"Content-Type": "application/x-www-form-urlencoded"})
+        d = json.load(urllib.request.urlopen(req, context=CTX))
+        _tok["value"] = d["access_token"]
+        _tok["exp"] = time.time() + int(d.get("expires_in", 900))
+        return _tok["value"]
+
+    def to_alert(ev):
+        """Map a Falco/Falcosidekick event to the Shield Loop alert contract."""
+        tags = ev.get("tags", []) or []
+        cve = next((t for t in tags if CVE_RE.fullmatch(t)), None)
+        if not cve:
+            m = CVE_RE.search(ev.get("output", ""))
+            cve = m.group(0) if m else None
+        f = ev.get("output_fields", {}) or {}
+        ns = f.get("k8s.ns.name") or "lightwell-demo"
+        pod = f.get("k8s.pod.name") or "unknown"
+        img = f.get("container.image.repository") or ""
+        # Runtime exploitation on a live workload: exposure/tier come from the
+        # namespace's labels in a real deployment; default conservatively here.
+        return {"alert": {
+            "cve": cve,
+            "exploit_status": "observed",
+            "cvss": 9.0,
+            "policy": {"name": ev.get("rule", "Falco runtime detection"),
+                       "severity": ev.get("priority", "CRITICAL")},
+            "workloads": [{"namespace": ns, "name": pod, "image": img,
+                           "exposure": "external", "tier": 0}],
+            "source": "falco"}}
+
+    def forward(alert):
+        req = urllib.request.Request(
+            f"{AO_URL}/api/v1/webhooks/{WH}",
+            data=json.dumps(alert).encode(),
+            headers={"Authorization": f"Bearer {token()}",
+                     "Content-Type": "application/json"})
+        return urllib.request.urlopen(req, context=CTX).read()
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            # /events/CVE-YYYY-NNNN -> {count,last} for the retirement verifier;
+            # anything else is a health check.
+            if self.path.startswith("/events/"):
+                cve = self.path.rsplit("/", 1)[-1]
+                body = json.dumps(_seen.get(cve, {"count": 0, "last": 0})).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json"); self.end_headers()
+                self.wfile.write(body); return
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            ev = json.loads(self.rfile.read(n) or b"{}")
+            alert = to_alert(ev)
+            cve = alert["alert"]["cve"]
+            if not cve:
+                self.send_response(202); self.end_headers()
+                self.wfile.write(b"no-cve-tag-skipped"); return
+            rec = _seen.setdefault(cve, {"count": 0, "last": 0})
+            rec["count"] += 1; rec["last"] = int(time.time())
+            try:
+                forward(alert); code, msg = 200, b"forwarded"
+            except Exception as e:  # noqa
+                code, msg = 502, str(e).encode()
+            self.send_response(code); self.end_headers(); self.wfile.write(msg)
+        def log_message(self, *a): pass
+
+    if __name__ == "__main__":
+        print("falco-ao-bridge on :8080 ->", AO_URL, WH, flush=True)
+        ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: falco-ao-bridge
+  namespace: lightwell-falco
+  labels: {app: falco-ao-bridge}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: falco-ao-bridge}
+  template:
+    metadata:
+      labels: {app: falco-ao-bridge}
+    spec:
+      serviceAccountName: falco-ao-bridge
+      containers:
+        - name: bridge
+          image: registry.access.redhat.com/ubi9/python-311:latest
+          command: ["python3", "/app/bridge.py"]
+          envFrom:
+            - secretRef: {name: falco-ao-bridge-creds}
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - {name: app, mountPath: /app}
+          readinessProbe:
+            httpGet: {path: /, port: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: app
+          configMap: {name: falco-ao-bridge-app}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: falco-ao-bridge
+  namespace: lightwell-falco
+spec:
+  selector: {app: falco-ao-bridge}
+  ports:
+    - {port: 80, targetPort: 8080}

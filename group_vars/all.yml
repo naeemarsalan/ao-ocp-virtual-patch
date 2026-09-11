@@ -6,6 +6,7 @@ risk_thresholds:
   medium: 10 # shield optional, standard patch cycle
 
 exploit_multipliers:
+  observed: 3.0 # Falco saw this exploited IN THIS cluster, right now
   public: 2.0
   poc: 1.5
   theoretical: 1.0
@@ -40,9 +41,18 @@ ledger_dir: "{{ lookup('env', 'LIGHTWELL_LEDGER_DIR') | default('/tmp/lightwell-
 # --- Feature flags ---
 fleet_mode: false # wrap shields in ACM Policy objects
 enable_ebpf_shields: false # requires bpfman-operator + signed bytecode images
+enable_falco_shields: false # render behavioral (Falco) rules alongside network shields
+
+# When Falco reports an exploit as OBSERVED (exploit_status: observed) on a
+# tier-0 workload, allow the isolate shield to auto-approve too — "shield this
+# minute" beats "approve in 4 hours" when someone is actively exploiting a
+# crown-jewel workload. Defaults off: the human gate stays the default.
+auto_approve_on_observed_exploit: false
 
 # --- Integrations ---
 acs_api_url: "https://central-stackrox.apps.cluster.example.com"
+# Falco->AO bridge, queried by retire-shield as a runtime verifier.
+falco_bridge_url: "http://falco-ao-bridge.lightwell-falco.svc.cluster.local"
 # acs_api_token via AAP credential / ANSIBLE_VAULT, never in this file
 ebpf_bytecode_registry: "quay.io/your-org/shield-ebpf"
 # Required when enable_ebpf_shields is on — cosign 2.x keyless verification

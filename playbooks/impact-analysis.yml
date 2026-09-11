@@ -94,14 +94,26 @@
           {{ 'egress-deny' if external_count | int == 0
              else 'admin-network-policy-isolate' }}
 
+    - name: Note active exploitation (Falco observed it in-cluster)
+      ansible.builtin.set_fact:
+        exploit_observed: >-
+          {{ (acs_alert.exploit_status | default('')) == 'observed' }}
+
     - name: Determine approval path
-      # Emitted as the strings "yes"/"no" so the orchestrator's condition node
-      # can compare deterministically (== "auto") — values chosen so YAML
+      # Emitted as the strings "auto"/"manual" so the orchestrator's condition
+      # node can compare deterministically (== "auto") — values chosen so YAML
       # 1.1 truthiness coercion in set_stats cannot mangle them.
+      # Auto-approve when: (a) a load-tested template at critical risk, OR
+      # (b) Falco observed active exploitation of a tier-0 workload and policy
+      # allows the observed-exploit fast path.
       ansible.builtin.set_fact:
         auto_approved: >-
-          {{ 'auto' if (risk_score | float >= risk_thresholds.critical | float
-                        and shield_type in auto_approve_shield_types)
+          {{ 'auto'
+             if ((risk_score | float >= risk_thresholds.critical | float
+                  and shield_type in auto_approve_shield_types)
+                 or (exploit_observed | bool
+                     and auto_approve_on_observed_exploit | bool
+                     and tier0_count | int > 0))
              else 'manual' }}
 
     - name: Expose results as job artifacts for the orchestrator
@@ -113,8 +125,10 @@
           risk_score: "{{ risk_score }}"
           shield_type: "{{ shield_type }}"
           auto_approved: "{{ auto_approved }}"
+          exploit_observed: "{{ exploit_observed | default(false) }}"
           shield_request:
             cve_id: "{{ cve_id }}"
             shield_type: "{{ shield_type }}"
             risk_score: "{{ risk_score }}"
+            exploit_observed: "{{ exploit_observed | default(false) }}"
             workloads: "{{ affected_workloads }}"
