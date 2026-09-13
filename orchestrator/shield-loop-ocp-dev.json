@@ -73,7 +73,7 @@
       "settings": {
         "timeout": 900,
         "retry_policy": {
-          "max_retries": 0
+          "max_retries": 2
         }
       }
     },
@@ -102,7 +102,7 @@
       "settings": {
         "timeout": 900,
         "retry_policy": {
-          "max_retries": 0
+          "max_retries": 2
         }
       }
     }

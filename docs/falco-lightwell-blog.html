@@ -204,7 +204,7 @@
     <h1>Falco gives the shield eyes</h1>
     <p class="dek">A scanner tells you a workload <em>could</em> be exploited. Falco tells you it's <em>being</em> exploited — and that turns a patch you'd schedule for next week into a shield that lands this minute.</p>
     <div class="meta">
-      <span><b>Verified live</b> on the hammer lab</span>
+      <span><b>Verified live</b>, cross-cluster: hammer + ocp-dev</span>
       <span>2026-09-11</span>
       <span>OpenShift · Falco · Ansible Automation Orchestrator</span>
     </div>
@@ -245,22 +245,29 @@
   </div>
 
   <h2>Watch it happen</h2>
-  <p>This isn't a mock-up. We fired a simulated Falco detection of <strong>Log4Shell (CVE-2021-44228)</strong> at the live loop on the hammer cluster and let it run end to end. Here's the actual sequence, with the real numbers it produced:</p>
+  <p>This isn't a mock-up. On 2026-09-11, Falco caught a real exploit attempt — a live <code>python3 → sh → curl</code> process chain matching <strong>Log4Shell (CVE-2021-44228)</strong> — running on a second OpenShift cluster we call <span class="mono">ocp-dev</span>. The alert crossed the wire to the loop running on <span class="mono">hammer</span>, and a shield landed back on <span class="mono">ocp-dev</span> minutes later. Here's the actual sequence, with the real numbers it produced:</p>
 
   <div class="timeline">
-    <div class="head"><span class="dot"></span> Live run · execution 4395822c · hammer</div>
+    <div class="head"><span class="dot"></span> Live run · execution a12ce6f9 · ocp-dev → hammer</div>
     <ol class="steps">
-      <li><span class="t">t+0s</span><p class="what"><b>Falco fires.</b> A payment workload's runtime shows deserialization-RCE behavior. The event carries the CVE tag. <span class="pill alert">exploit observed</span></p></li>
-      <li><span class="t">t+2s</span><p class="what"><b>Bridge → loop.</b> The Falco→AO bridge normalizes it into the same alert the scanner path uses and posts it to the running workflow.</p></li>
-      <li><span class="t">t+20s</span><p class="what"><b>Impact analysis scores it.</b> External, tier-0, actively exploited → <b>risk 73.5</b>, shield type <code>admin-network-policy-isolate</code>.</p></li>
-      <li><span class="t">t+25s</span><p class="what"><b>Held for a human.</b> Namespace isolation is blunt, so the loop pauses at approval — the operator sees "Deserialization RCE exploitation (Falco), risk 73.5." <span class="pill gate">human gate</span></p></li>
-      <li><span class="t">t+40s</span><p class="what"><b>Approved.</b> One click. The ledger records the real approver, not a robot.</p></li>
-      <li><span class="t">t+60s</span><p class="what"><b>Shield lands.</b> <code>AdminNetworkPolicy shield-cve-2021-44228</code> applied on the cluster with a 30-day expiry label. <span class="pill shield">shielded</span></p></li>
-      <li><span class="t">later</span><p class="what"><b>Fix ships, shield retires.</b> A "remediation deployed" event removes the policy and closes the ledger — the shield was always temporary. <span class="pill shield">clean</span></p></li>
+      <li><span class="t">detect</span><p class="what"><b>Falco fires on ocp-dev.</b> The modern eBPF driver — no kernel module — catches a real process chain, <code>python3 → sh → curl</code>, matching the rule "Lightwell shield — deserialization RCE exploitation" (CVE-2021-44228, CWE-502). <span class="pill alert">exploit observed</span></p></li>
+      <li><span class="t">relay</span><p class="what"><b>Falcosidekick → bridge.</b> The Falco→AO bridge normalizes the event; its counter for the CVE ticks <span class="mono">/events/CVE-2021-44228 = 1</span>.</p></li>
+      <li><span class="t">route</span><p class="what"><b>Webhook crosses the cluster boundary.</b> The bridge posts to <span class="mono">lightwell-ocp-dev-alerts</span> on the Automation Orchestrator running on <span class="mono">hammer</span> — execution <span class="mono">a12ce6f9</span>.</p></li>
+      <li><span class="t">score</span><p class="what"><b>Impact analysis scores it.</b> CVSS 9.0 × 3.0 (exploit observed) × 3.0 (external exposure) × 2.5 (tier-0) = <b>risk 202.5</b>, well past the critical threshold.</p></li>
+      <li><span class="t">gate</span><p class="what"><b>Held for a human.</b> The loop pauses at approval <span class="mono">7997ca3f</span>; the prompt shows the actual Falco rule name that fired. <span class="pill gate">human gate</span></p></li>
+      <li><span class="t">deploy</span><p class="what"><b>Approved — shield lands on ocp-dev.</b> AAP job template <span class="mono">lightwell-deploy-shield-ocp-dev</span> applies <code>AdminNetworkPolicy shield-cve-2021-44228</code> with a 30-day expiry label. (The first attempt hit a transient TLS error against the ocp-dev API; a relaunch went straight through — see caveats.) <span class="pill shield">shielded</span></p></li>
+      <li><span class="t">later</span><p class="what"><b>Ledger closes, shield retires.</b> <span class="mono">approved_by: admin</span>, risk <span class="mono">202.5</span> — then the fix ships and the policy comes off. <span class="pill shield">clean</span></p></li>
     </ol>
   </div>
 
-  <p style="color:var(--ink-2);font-size:.95rem;">Every line above is from the actual run: the paused approval, the <span class="mono">risk score 73.5</span>, the ANP named <span class="mono">shield-cve-2021-44228</span>, the ledger entry stamped <span class="mono">approved_by: admin</span>, and its clean retirement. You can reproduce it with one command: <code>demo/demo.sh exploit CVE-2021-44228</code>.</p>
+  <p style="color:var(--ink-2);font-size:.95rem;">Every line above is from the actual run: the real Falco detection crossing from ocp-dev to hammer, the paused approval <span class="mono">7997ca3f</span>, the risk score <span class="mono">202.5</span>, the AdminNetworkPolicy <span class="mono">shield-cve-2021-44228</span> landing back on ocp-dev, the ledger entry stamped <span class="mono">approved_by: admin</span>, and its clean retirement.</p>
+
+  <p style="color:var(--ink-2);font-size:.95rem;">This was the second time we ran the loop end to end. The first was a rehearsal on <span class="mono">hammer</span> itself: a simulated Falco event fired with <code>demo/demo.sh exploit CVE-2021-44228</code>, execution <span class="mono">4395822c</span>, risk <span class="mono">73.5</span> — scored before the exploit-observed multiplier existed in the risk model. It proved the wiring end to end; the ocp-dev run above proves it against a real detection on a real second cluster.</p>
+
+  <div class="callout">
+    <div class="k">Why cross-cluster matters</div>
+    <p>The orchestration — Automation Orchestrator and AAP — lives in exactly one place, on <span class="mono">hammer</span>, and can shield any cluster it holds a credential for. Detection and enforcement stay where the workload actually runs: Falco watched <span class="mono">ocp-dev</span>, and the AdminNetworkPolicy landed on <span class="mono">ocp-dev</span>. Decisions are central; eyes and hands are local to the workload.</p>
+  </div>
 
   <h2>How it fits together</h2>
   <p>The elegant part: Falco needs <strong>no new workflow</strong>. A small bridge normalizes Falco's events into the exact alert contract the loop already speaks, so runtime detection just becomes another way to wake the same machine.</p>
@@ -312,6 +319,8 @@
     <li><strong>It overlaps with RHACS.</strong> Red Hat's scanner has its own runtime sensor. Falco's edge is the open, community rule language, signed rule distribution, and that many teams already run it. Both feed the same loop.</li>
     <li><strong>Encrypted traffic is opaque</strong> at the packet layer, which is why the behavioral signals here watch <em>process and syscall</em> activity, not payloads — and why the deepest inspection still belongs at a dedicated security enforcement point.</li>
     <li><strong>Rules need tuning.</strong> The same "what would this have caught in the last hour?" dry-run that builds confidence before a shield is also how you tune out the noise.</li>
+    <li><strong>The deploy hop can flake.</strong> On the ocp-dev run, the first shield-deploy attempt hit a transient TLS EOF between the AAP execution environment and the target cluster's API; a relaunch went straight through. The deploy node now carries a retry policy (max 2 retries) so a blip like that doesn't need a human to notice and re-run it.</li>
+    <li><strong>Falco isn't specially placed.</strong> On ocp-dev it runs as the standard Helm DaemonSet on every node — 5/5 — with no manual pinning or hand-tuned scheduling. Falcosidekick runs 2 replicas, the bridge 1.</li>
   </ul>
 
   <div class="callout" style="border-left-color:var(--shield);">
