@@ -1,0 +1,58 @@
+{
+  "schema_version": "2.0.0",
+  "name": "Lightwell Shield Retirement (ocp-dev)",
+  "description": "Retires shields on ocp-dev when remediation is verified (webhook from Tekton/ArgoCD) and sweeps for TTL-expired shields every 6 hours (escalates, never auto-extends).",
+  "triggers": [
+    {
+      "id": "remediation_webhook",
+      "type": "webhook_trigger",
+      "parameters": {
+        "webhook_path": "lightwell-ocp-dev-remediation-events",
+        "authorized_service_account_ids": [
+          "4626f4c4-00e1-4cfa-aade-70fa8ed9d8ab"
+        ]
+      }
+    },
+    {
+      "id": "ttl_sweep_schedule",
+      "type": "scheduled_trigger",
+      "parameters": {
+        "interval": "R/2026-01-01T00:00:00Z/PT6H",
+        "schedule_type": "interval",
+        "missed_schedule_policy": "skip"
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "retire_shield",
+      "name": "Retire or sweep shields",
+      "type": "aap_job_template",
+      "parameters": {
+        "integration_id": "14650de2-d59e-44bb-aa7c-c54c6fa4b9e1",
+        "credential_id": "fdb7657a-1c19-4d2d-a65c-9032b2b0e245",
+        "job_template_name": "lightwell-retire-shield-ocp-dev",
+        "organization_name": "Default",
+        "extra_vars": {
+          "ao_event": "${trigger}"
+        }
+      },
+      "settings": {
+        "timeout": 900,
+        "retry_policy": {
+          "max_retries": 1
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "remediation_webhook",
+      "to": "retire_shield"
+    },
+    {
+      "from": "ttl_sweep_schedule",
+      "to": "retire_shield"
+    }
+  ]
+}

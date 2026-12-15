@@ -89,16 +89,16 @@
   fix reaching production — on the Red Hat platform you already run.</div>
   <div class="metarow">
     <span><b>Platform</b> &nbsp;OpenShift · Automation Orchestrator · AAP</span>
-    <span><b>Pattern</b> &nbsp;IBM / Red Hat / Palo Alto "Project Lightwell"</span>
-    <span><b>Status</b> &nbsp;Validated end-to-end</span>
+    <span><b>Pattern</b> &nbsp;Virtual patching by network containment</span>
+    <span><b>Status</b> &nbsp;Loop validated in a lab</span>
   </div>
 </div>
 
 <p class="lead">When a critical vulnerability is disclosed, there is a window — often
 <b>days</b> — before a fully tested patch is running everywhere. AI-assisted attackers now
-weaponize exploits in <b>hours</b>. Shield &amp; Fix closes that window: it deploys a
-network-layer <b>shield</b> in minutes to block exploitation, then automatically removes
-it once the real <b>fix</b> ships through the normal pipeline.</p>
+weaponize exploits in <b>hours</b>. Shield &amp; Fix closes that window: it applies a <b>virtual patch</b> — a temporary network <b>shield</b> that contains the
+vulnerable workload within minutes — then removes it once the real <b>fix</b> ships through
+the normal pipeline.</p>
 
 <section>
   <h2>How it works</h2>
@@ -108,14 +108,14 @@ it once the real <b>fix</b> ships through the normal pipeline.</p>
     <li><b>The blast radius is scored.</b> An automation job weighs severity, whether an
       exploit is public, how exposed the workload is, and how critical it is — producing
       one risk number that decides what happens next.</li>
-    <li><b>A person approves — or, for low-impact shields, policy does.</b> High-impact
-      shields wait for a security engineer's decision; pre-approved, low-collateral shields
+    <li><b>A person approves — or, for pre-approved shields, policy does.</b> Isolation
+      waits for a security engineer's decision; pre-approved egress containment can
       deploy automatically. Below the risk threshold, nothing is deployed at all.</li>
     <li><b>The shield goes live on the cluster.</b> A network policy is applied through a
-      tightly-scoped identity — no cluster-admin. Every action is written to an audit trail.</li>
+      dedicated identity, not cluster-admin. Every action is written to an audit trail.</li>
     <li><b>The fix ships; the shield retires itself.</b> When the patched build reaches
       production, the shield is removed automatically. A safety sweep escalates any shield
-      that outlives its limit rather than letting it linger.</li>
+      older than 30 days.</li>
   </ol>
 </section>
 
@@ -210,30 +210,41 @@ it once the real <b>fix</b> ships through the normal pipeline.</p>
 <div class="pagebreak"></div>
 
 <section>
+  <h2>What "virtual patch" means here</h2>
+  <p>A virtual patch stops a flaw from being exploited <b>without changing the vulnerable
+  code</b>. Web application firewalls do it by filtering individual requests. Shield &amp; Fix
+  does it by <b>containment</b>: it closes the network paths an attack needs, in or out. That
+  works for any application and needs no exploit signature, but it cannot tell a bad request
+  from a good one, so every shield has a cost to legitimate traffic. It does nothing for flaws
+  that never touch the network, such as container escapes. The flaw remains until the real
+  fix ships.</p>
+</section>
+
+<section>
   <h2>What the shield actually is</h2>
   <p class="muted" style="margin-bottom:10px">The shield is a <b>network policy</b>, not a code
   change to the application. Two kinds are used, matched to how much disruption is acceptable:</p>
 
   <div class="shield human">
     <div class="hd"><span>Namespace isolation</span><span class="pill">Human-approved</span></div>
-    <div class="bd">Quarantines the affected workloads — denies inbound connections from other
-    parts of the cluster. Blunt and highly effective, so it always waits for a person. The call
-    is: <b>"I would rather this service be briefly unreachable than breached."</b> Reversible in
-    seconds.</div>
+    <div class="bd">Quarantines the affected workloads: denies inbound connections from every
+    namespace, their own included. Stops lateral movement; expect the service to go offline.
+    Outbound traffic is not affected. By default it waits for a person. The call
+    is: <b>"I would rather this service be briefly unreachable than breached."</b> Reversible
+    by deleting one object.</div>
   </div>
 
   <div class="shield auto">
     <div class="hd"><span>Egress containment</span><span class="pill">Auto-approvable</span></div>
     <div class="bd">The app keeps serving users normally; only its <b>outbound</b> traffic is
-    cut (except an allow-list). Most exploits end by "calling home" — reverse shell, data
-    theft, command-and-control — and this stops that with minimal collateral, so it is safe to
-    deploy at machine speed.</div>
+    cut (except an allow-list). Many exploits end by "calling home" — reverse shell, data
+    theft, command-and-control — and this cuts that path. It also cuts outside services the app
+    depends on, so pre-approve it only where that is acceptable.</div>
   </div>
 
   <p class="muted" style="margin-top:10px; font-size:9.6px">On the roadmap: <b>precise
-  per-CVE filters</b> (kernel-level eBPF) that block only the exploit pattern and leave all
-  legitimate traffic untouched — the same division of labor Palo Alto Networks brings to
-  Project Lightwell.</p>
+  per-CVE filters</b> (kernel-level eBPF) that drop packets matching an exploit pattern, and
+  choosing the shield by how the CVE is exploited rather than by exposure alone.</p>
 </section>
 
 <section class="cols">
@@ -241,11 +252,11 @@ it once the real <b>fix</b> ships through the normal pipeline.</p>
     <h2>Why it is safe to run</h2>
     <div class="safebox">
       <ul>
-        <li><b>Human in the loop</b> for anything disruptive; low-impact shields are pre-approved by policy.</li>
-        <li><b>Shields expire.</b> Each carries a time limit; a sweep escalates any that outlive it — none linger silently.</li>
-        <li><b>Retirement is verified.</b> A shield is only removed once the fix is confirmed deployed.</li>
-        <li><b>Full audit trail.</b> Who approved, when deployed, when retired — the evidence auditors ask for (DORA, NIS2, PCI).</li>
-        <li><b>Least privilege.</b> Enforcement runs through a scoped identity — no cluster-admin, no access to secrets.</li>
+        <li><b>Human in the loop</b> by default for isolation; only shield types you list are pre-approved.</li>
+        <li><b>Overdue shields are flagged.</b> A sweep records any older than 30 days for follow-up; it never removes one on a timer.</li>
+        <li><b>Retirement is verified.</b> A shield comes off only after the pipeline reports the fix deployed, and RHACS agrees when connected.</li>
+        <li><b>Audit trail.</b> Who approved, when deployed, when retired — the evidence auditors ask for (DORA, NIS2, PCI).</li>
+        <li><b>Least privilege.</b> Enforcement uses its own identity: no access to secrets or pods, but real power over network policy. Guard its token.</li>
       </ul>
     </div>
   </div>
@@ -268,7 +279,7 @@ it once the real <b>fix</b> ships through the normal pipeline.</p>
 
 <footer>
   <span>Shield &amp; Fix — Architecture Brief · High-level overview</span>
-  <span>Pattern inspired by the public IBM / Red Hat / Palo Alto Networks Project Lightwell announcement</span>
+  <span>Details and limits: docs/virtual-patching.md</span>
 </footer>
 
 </body>

@@ -1,14 +1,23 @@
 ---
 # Composite risk = CVSS x exploitability x exposure x tier.
 # Expects: affected_workloads (list), acs_alert (optional, for CVSS/exploit).
-- name: Derive exposure and tier from affected workloads
+# The most exposed and most critical workload sets the score. A workload with
+# no exposure counts as internal; one with no tier counts as tier1.
+- name: Normalise exposure and tier
   ansible.builtin.set_fact:
-    external_count: >-
-      {{ affected_workloads | selectattr('exposure', 'equalto', 'external')
-         | list | length }}
-    tier0_count: >-
+    exposure_keys: >-
+      {{ affected_workloads | selectattr('exposure', 'defined')
+         | map(attribute='exposure') | select('in', exposure_multipliers) | list }}
+    tier_keys: >-
       {{ affected_workloads | selectattr('tier', 'defined')
-         | selectattr('tier', 'equalto', 0) | list | length }}
+         | map(attribute='tier') | map('string')
+         | map('regex_replace', '^([0-9])', 'tier\1')
+         | select('in', tier_multipliers) | list }}
+
+- name: Count external and tier-0 workloads
+  ansible.builtin.set_fact:
+    external_count: "{{ exposure_keys | select('equalto', 'external') | list | length }}"
+    tier0_count: "{{ tier_keys | select('equalto', 'tier0') | list | length }}"
 
 - name: Compute multipliers
   ansible.builtin.set_fact:
@@ -16,15 +25,16 @@
       {{ exploit_multipliers[acs_alert.exploit_status | default('theoretical')]
          | default(exploit_multipliers.theoretical) }}
     m_exposure: >-
-      {{ exposure_multipliers.external if external_count | int > 0
-         else exposure_multipliers.internal }}
+      {{ (exposure_keys | map('extract', exposure_multipliers) | list
+          + [exposure_multipliers.internal]) | max }}
     m_tier: >-
-      {{ tier_multipliers.tier0 if tier0_count | int > 0
-         else tier_multipliers.tier1 }}
+      {{ (tier_keys | map('extract', tier_multipliers) | list
+          + ([tier_multipliers.tier1]
+             if tier_keys | length < affected_workloads | length else [])) | max }}
 
 - name: Composite score
   ansible.builtin.set_fact:
     risk_score: >-
-      {{ (acs_alert.cvss | default(7.0) | float)
-         * (m_exploit | float) * (m_exposure | float) * (m_tier | float)
+      {{ ((acs_alert.cvss | default(7.0) | float)
+          * (m_exploit | float) * (m_exposure | float) * (m_tier | float))
          | round(1) }}

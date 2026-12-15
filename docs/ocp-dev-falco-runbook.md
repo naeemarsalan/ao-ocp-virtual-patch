@@ -45,6 +45,14 @@ ocp-dev                                   hammer
   webhook `lightwell-ocp-dev-alerts`, nodes call the `-ocp-dev` job templates.
   Definition: `orchestrator/shield-loop-ocp-dev.json`.
 
+## Not deployed yet
+
+`orchestrator/shield-retire-ocp-dev.json` (webhook
+`lightwell-ocp-dev-remediation-events`, job template 177) still has to be
+imported into AO. Until then ocp-dev shields are retired by launching 177 by
+hand with `cve_id` and `remediation_status: deployed`. The hammer retirement
+workflow cannot see them; it records `no-shield-found`.
+
 ## Proven live
 
 - **AAP(hammer) → ocp-dev shield deploy**: ANP `shield-cve-2021-44228` applied on
@@ -53,7 +61,7 @@ ocp-dev                                   hammer
   and posting a Falcosidekick-shaped event to the bridge both paused the loop at
   the human gate with risk **202.5** (the new `observed`=3.0 multiplier live).
 
-- **Live Falco → shield, end to end**: a real `python3 → sh → curl` exec on
+- **Live Falco → shield, end to end**: a harmless `python3 → sh → curl` exec on
   ocp-dev was caught by Falco (eBPF), auto-forwarded via the bridge
   (`/events/CVE-2021-44228` count 1) to AO execution `a12ce6f9`, paused at
   approval `7997ca3f` (risk 202.5), approved, and AAP JT 176 applied

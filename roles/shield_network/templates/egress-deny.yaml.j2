@@ -7,7 +7,7 @@ apiVersion: k8s.ovn.org/v1
 kind: EgressFirewall
 metadata:
   name: default
-  namespace: "{{ shield_target_namespace }}"
+  namespace: {{ shield_target_namespace | to_json }}
   labels:
     shield.lightwell.io/cve: "{{ cve_id }}"
     shield.lightwell.io/expires: "{{ expires_at | regex_replace('[:+]', '.') }}"

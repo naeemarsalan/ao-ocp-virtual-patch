@@ -1,0 +1,18 @@
+---
+# Ask RHACS which running workloads still carry a CVE.
+# Expects: cve_id, acs_api_url, acs_api_token.
+# Sets: acs_affected_workloads (list; fails rather than guessing when the
+# answer cannot be read).
+- name: Query the RHACS workload export
+  ansible.builtin.uri:
+    url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query={{ ('CVE:' ~ cve_id) | urlencode }}"
+    headers:
+      Authorization: "Bearer {{ acs_api_token }}"
+    validate_certs: "{{ acs_validate_certs | default(true) }}"
+    return_content: true
+  register: acs_workloads_response
+  no_log: true
+
+- name: Parse the export stream
+  ansible.builtin.set_fact:
+    acs_affected_workloads: "{{ acs_workloads_response.content | acs_export_workloads }}"

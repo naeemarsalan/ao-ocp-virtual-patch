@@ -1,1 +1,5 @@
 demo/.env
+__pycache__/
+.pytest_cache/
+.ansible/
+collections/ansible_collections/

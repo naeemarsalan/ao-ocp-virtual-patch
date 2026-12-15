@@ -234,18 +234,18 @@
       <div class="num">02 — PROOF</div>
       <h3>Verification backed by evidence</h3>
       <p class="before">Retiring a shield used to mean trusting that the fix rolled out. If no scanner was connected, the record just read <span class="mono">unverified</span>.</p>
-      <div class="after"><span class="arrow">→</span><span>Falco keeps watching after the shield lands and after the fix ships. No exploit events for N days is <strong>runtime proof</strong> the fix holds; still seeing them behind a shield means the shield is ineffective — escalate.</span></div>
+      <div class="after"><span class="arrow">→</span><span>Falco keeps watching after the shield lands and after the fix ships. If it saw the exploit in the last 24 hours, the loop <strong>refuses to take the shield off</strong>. Quiet is supporting evidence, not proof: an attack nobody attempts looks the same as one that no longer works.</span></div>
     </div>
     <div class="gap">
       <div class="num">03 — SAFETY</div>
       <h3>Policy from a CVE, without writing kernel code</h3>
       <p class="before">"Generate an eBPF policy from the CVE" sounds great until you realize auto-generated kernel code is a terrible idea.</p>
-      <div class="after"><span class="arrow">→</span><span>A CVE's weakness class (its CWE) maps to a <strong>load-tested Falco rule template</strong>; the CVE's details fill in the parameters. You generate <strong>YAML, not C</strong> — Falco already owns the verified probe.</span></div>
+      <div class="after"><span class="arrow">→</span><span>Write one Falco rule per weakness class (CWE) and tag it with the CVE you are exposed to. That is <strong>YAML, not C</strong> — Falco already owns the verified probe. Today the rules are written by hand; generating them from a CVE is an idea, not a feature.</span></div>
     </div>
   </div>
 
   <h2>Watch it happen</h2>
-  <p>This isn't a mock-up. On 2026-09-11, Falco caught a real exploit attempt — a live <code>python3 → sh → curl</code> process chain matching <strong>Log4Shell (CVE-2021-44228)</strong> — running on a second OpenShift cluster we call <span class="mono">ocp-dev</span>. The alert crossed the wire to the loop running on <span class="mono">hammer</span>, and a shield landed back on <span class="mono">ocp-dev</span> minutes later. Here's the actual sequence, with the real numbers it produced:</p>
+  <p>This isn't a mock-up. On 2026-09-11, we ran a harmless <code>python3 → sh → curl</code> command in a pod, and Falco caught it with the rule tagged <strong>Log4Shell (CVE-2021-44228)</strong>. No vulnerability was exploited; the process chain only looks like the aftermath of one. The detection and everything after it were real. The pod ran on a second OpenShift cluster we call <span class="mono">ocp-dev</span>. The alert crossed the wire to the loop running on <span class="mono">hammer</span>, and a shield landed back on <span class="mono">ocp-dev</span> minutes later. Here's the actual sequence, with the real numbers it produced:</p>
 
   <div class="timeline">
     <div class="head"><span class="dot"></span> Live run · execution a12ce6f9 · ocp-dev → hammer</div>
@@ -256,11 +256,11 @@
       <li><span class="t">score</span><p class="what"><b>Impact analysis scores it.</b> CVSS 9.0 × 3.0 (exploit observed) × 3.0 (external exposure) × 2.5 (tier-0) = <b>risk 202.5</b>, well past the critical threshold.</p></li>
       <li><span class="t">gate</span><p class="what"><b>Held for a human.</b> The loop pauses at approval <span class="mono">7997ca3f</span>; the prompt shows the actual Falco rule name that fired. <span class="pill gate">human gate</span></p></li>
       <li><span class="t">deploy</span><p class="what"><b>Approved — shield lands on ocp-dev.</b> AAP job template <span class="mono">lightwell-deploy-shield-ocp-dev</span> applies <code>AdminNetworkPolicy shield-cve-2021-44228</code> with a 30-day expiry label. (The first attempt hit a transient TLS error against the ocp-dev API; a relaunch went straight through — see caveats.) <span class="pill shield">shielded</span></p></li>
-      <li><span class="t">later</span><p class="what"><b>Ledger closes, shield retires.</b> <span class="mono">approved_by: admin</span>, risk <span class="mono">202.5</span> — then the fix ships and the policy comes off. <span class="pill shield">clean</span></p></li>
+      <li><span class="t">later</span><p class="what"><b>Ledger closes, shield retires.</b> <span class="mono">approved_by: admin</span>, risk <span class="mono">202.5</span> — then we removed the policy to end the test. <span class="pill shield">removed</span></p></li>
     </ol>
   </div>
 
-  <p style="color:var(--ink-2);font-size:.95rem;">Every line above is from the actual run: the real Falco detection crossing from ocp-dev to hammer, the paused approval <span class="mono">7997ca3f</span>, the risk score <span class="mono">202.5</span>, the AdminNetworkPolicy <span class="mono">shield-cve-2021-44228</span> landing back on ocp-dev, the ledger entry stamped <span class="mono">approved_by: admin</span>, and its clean retirement.</p>
+  <p style="color:var(--ink-2);font-size:.95rem;">Every line above is from the actual run: the real Falco detection crossing from ocp-dev to hammer, the paused approval <span class="mono">7997ca3f</span>, the risk score <span class="mono">202.5</span>, the AdminNetworkPolicy <span class="mono">shield-cve-2021-44228</span> landing back on ocp-dev, the ledger entry stamped <span class="mono">approved_by: admin</span>, and its removal. What it does not show is an attack being stopped: this shield cuts inbound traffic, and a real Log4Shell callback goes out. An egress shield is the one that contains that.</p>
 
   <p style="color:var(--ink-2);font-size:.95rem;">This was the second time we ran the loop end to end. The first was a rehearsal on <span class="mono">hammer</span> itself: a simulated Falco event fired with <code>demo/demo.sh exploit CVE-2021-44228</code>, execution <span class="mono">4395822c</span>, risk <span class="mono">73.5</span> — scored before the exploit-observed multiplier existed in the risk model. It proved the wiring end to end; the ocp-dev run above proves it against a real detection on a real second cluster.</p>
 
@@ -325,7 +325,7 @@
 
   <div class="callout" style="border-left-color:var(--shield);">
     <div class="k" style="color:var(--shield);">The takeaway</div>
-    <p>Scanners tell you what's <em>possible</em>. Falco tells you what's <em>happening</em>. Feed that into a loop that already knows how to shield, gate, and retire — and you get virtual patches that are faster to apply, safer to generate, and provable to remove.</p>
+    <p>Scanners tell you what's <em>possible</em>. Falco tells you what's <em>happening</em>. Feed that into a loop that already knows how to shield, gate, and retire — and you get virtual patches that go on faster and come off with better evidence. A virtual patch is still a holding action: it contains the flaw until the real fix ships.</p>
   </div>
 
 </div>

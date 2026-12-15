@@ -1,8 +1,8 @@
 ---
 # Two modes:
 #   remediation event (ao_event.remediation present): verify the fix really
-#     rolled out (status must be "deployed"; ACS re-check when configured),
-#     then remove that CVE's shield.
+#     rolled out (status must be "deployed"; RHACS and Falco checks when
+#     configured), then remove that CVE's shield.
 #   sweep (scheduled trigger, no remediation in the event): find shields older
 #     than shield_max_ttl_days across ALL shield kinds and escalate — never
 #     silently extend or auto-remove on TTL.
@@ -12,6 +12,8 @@
   vars_files:
     - "{{ playbook_dir }}/../group_vars/all.yml"
   vars:
+    break_glass: false
+    break_glass_reason: ""
     shield_kinds:
       - {api: policy.networking.k8s.io/v1alpha1, kind: AdminNetworkPolicy}
       - {api: k8s.ovn.org/v1, kind: EgressFirewall}
@@ -38,38 +40,68 @@
               - cve_id is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
             fail_msg: "'{{ cve_id }}' is not a CVE id."
 
+        # Applies to hand launches too: "no event" is not "deployed".
         - name: Refuse retirement without a deployed remediation
           ansible.builtin.fail:
             msg: >-
-              Remediation event for {{ cve_id }} has status
+              {{ cve_id }} has remediation status
               '{{ remediation_status | default('missing') }}', not 'deployed'.
-              Shields are only retired for verified-deployed fixes.
+              Shields are only retired for deployed fixes. To pull one in an
+              emergency, set break_glass=true and break_glass_reason.
           when:
-            - remediation_status is defined
-            - remediation_status != 'deployed'
+            - remediation_status | default('') != 'deployed'
+            - not (break_glass | bool and break_glass_reason | length > 0)
 
-        - name: Confirm no running workload still carries the vulnerable version
-          ansible.builtin.uri:
-            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
-            headers:
-              Authorization: "Bearer {{ acs_api_token }}"
-            validate_certs: "{{ acs_validate_certs | default(true) }}"
-          register: still_affected
-          no_log: true
-          when: acs_api_token is defined
-
-        - name: Abort retirement — vulnerable workloads remain
-          ansible.builtin.fail:
-            msg: >-
-              {{ still_affected.json.workloads | length }} workloads still
-              vulnerable to {{ cve_id }}; shield stays.
+        # Every check that can refuse runs before anything is deleted.
+        - name: Check RHACS for workloads that still carry the CVE
           when:
             - acs_api_token is defined
-            - still_affected.json.workloads | default([]) | length > 0
+            - not break_glass | bool
+          block:
+            - name: Query RHACS
+              ansible.builtin.include_role:
+                name: acs_workloads
 
-        - name: Remove shield objects for this CVE (all kinds)
-          kubernetes.core.k8s:
-            state: absent
+            - name: Abort retirement — vulnerable workloads remain
+              ansible.builtin.fail:
+                msg: >-
+                  {{ acs_affected_workloads | length }} workloads still
+                  vulnerable to {{ cve_id }}; shield stays.
+              when: acs_affected_workloads | length > 0
+
+        - name: Check Falco for recent exploitation
+          when:
+            - enable_falco_shields | bool
+            - falco_bridge_url | default('') | length > 0
+            - not break_glass | bool
+          block:
+            - name: Ask the Falco bridge what it has seen
+              ansible.builtin.uri:
+                url: "{{ falco_bridge_url }}/events/{{ cve_id }}"
+              register: falco_events
+              failed_when: false
+
+            - name: Derive Falco verdict
+              # "since" is when the bridge started: its counters live in memory,
+              # so silence only counts if it has been up for the whole window.
+              ansible.builtin.set_fact:
+                falco_verdict: >-
+                  {{ 'falco-still-active' if falco_events.json.last | int > falco_cutoff | int
+                     else 'falco-quiet' if 0 < falco_events.json.since | default(0) | int <= falco_cutoff | int
+                     else 'falco-inconclusive' }}
+              vars:
+                falco_cutoff: "{{ now(utc=true).timestamp() | int - falco_quiet_hours | int * 3600 }}"
+              when: falco_events.status | default(0) == 200
+
+            - name: Refuse retirement — Falco still sees active exploitation
+              ansible.builtin.fail:
+                msg: >-
+                  Falco saw {{ cve_id }} exploited within the last
+                  {{ falco_quiet_hours }}h; the fix has not stopped it. Shield stays.
+              when: falco_verdict | default('') == 'falco-still-active'
+
+        - name: Find shield objects for this CVE
+          kubernetes.core.k8s_info:
             api_version: "{{ item.api }}"
             kind: "{{ item.kind }}"
             label_selectors:
@@ -77,55 +109,38 @@
           loop: "{{ shield_kinds }}"
           loop_control:
             label: "{{ item.kind }}"
-          register: del_res
-          # Tolerate only CRDs that are not installed on this cluster (bpfman,
-          # ACM); a real delete failure (RBAC, timeout) must fail the run so
-          # we never write a shield-retired entry for a shield still standing.
-          failed_when: >-
-            del_res is failed
-            and 'Failed to find exact match' not in (del_res.msg | default(''))
-            and 'was not found' not in (del_res.msg | default(''))
+          register: cve_shields
 
-        - name: Ask the Falco bridge whether this CVE is still being exploited
-          # Second verifier: if Falco has seen no exploit-observed events for
-          # this CVE recently, that is runtime evidence the fix holds — useful
-          # especially when no ACS Central is configured.
-          ansible.builtin.uri:
-            url: "{{ falco_bridge_url | default('') }}/events/{{ cve_id }}"
-            return_content: true
-          register: falco_events
-          failed_when: false
-          when:
-            - enable_falco_shields | bool
-            - falco_bridge_url | default('') | length > 0
+        # By name and namespace, and waited for: a failed delete fails the run,
+        # so the ledger never says "retired" for a shield still standing.
+        - name: Remove shield objects
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "{{ item.apiVersion }}"
+            kind: "{{ item.kind }}"
+            name: "{{ item.metadata.name }}"
+            namespace: "{{ item.metadata.namespace | default(omit) }}"
+            wait: true
+            wait_sleep: 1
+            wait_timeout: 60
+          loop: "{{ cve_shields.results | map(attribute='resources') | flatten }}"
+          loop_control:
+            label: "{{ item.kind }}/{{ item.metadata.name }}"
+          register: removed_shields
 
-        - name: Derive Falco verdict
-          ansible.builtin.set_fact:
-            falco_verdict: >-
-              {{ 'falco-quiet'
-                 if (falco_events.json.count | default(0) | int) == 0
-                 else 'falco-still-active' }}
-          when:
-            - enable_falco_shields | bool
-            - falco_events.status | default(0) == 200
-
-        - name: Refuse retirement — Falco still sees active exploitation
-          ansible.builtin.fail:
-            msg: >-
-              Falco reports {{ falco_events.json.count }} exploit events for
-              {{ cve_id }}; the fix has not stopped it. Shield stays.
-          when:
-            - falco_verdict | default('') == 'falco-still-active'
-
+        # Finding nothing is its own outcome. The CVE may never have been
+        # shielded, or this job may hold another cluster's credential.
         - name: Close ledger entry
           ansible.builtin.include_role:
             name: ledger
           vars:
             ledger_event:
               cve: "{{ cve_id }}"
-              action: shield-retired
+              action: "{{ 'shield-retired' if removed_shields.results | length > 0 else 'no-shield-found' }}"
+              removed: "{{ removed_shields.results | length }}"
               verified: >-
-                {{ 'acs' if acs_api_token is defined
+                {{ 'break-glass: ' ~ break_glass_reason if break_glass | bool
+                   else 'acs' if acs_api_token is defined
                    else falco_verdict | default('unverified-no-acs') }}
 
     # ---------- TTL sweep ----------
@@ -141,13 +156,12 @@
           loop_control:
             label: "{{ item.kind }}"
           register: shield_lists
-          failed_when: false
 
         - name: Collect shields past max TTL
           ansible.builtin.set_fact:
             expired_shields: >-
               {{ shield_lists.results
-                 | map(attribute='resources', default=[]) | flatten
+                 | map(attribute='resources') | flatten
                  | selectattr('metadata.creationTimestamp', 'defined')
                  | selectattr('metadata.creationTimestamp', 'lt',
                      '%Y-%m-%dT%H:%M:%SZ' | strftime(

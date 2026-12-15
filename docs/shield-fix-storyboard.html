@@ -129,8 +129,8 @@
   shield retires itself when the real fix ships. Every number below is from the verified live run.</p>
   <div class="meta">
     <span>v1 · Aug 31, 2026</span>
-    <span>Source: <span class="mono">lightwell-palo-altro</span> repo · hammer lab</span>
-    <span>Pattern: Lightwell / Palo Alto "Shield &amp; Fix" on the native OpenShift stack</span>
+    <span>Source: <span class="mono">ao-ocp-virtual-patch</span> repo · hammer lab</span>
+    <span>Pattern: virtual patching by network containment, on the native OpenShift stack</span>
   </div>
 </div></header>
 
@@ -262,7 +262,7 @@
     <g id="b-repo"><rect class="node" x="1060" y="165" width="150" height="80"></rect>
       <text class="ntitle" x="1070" y="185">GitHub</text>
       <text class="nsub" x="1070" y="201">naeemarsalan/</text>
-      <text class="nsub" x="1070" y="217">lightwell-palo-altro</text>
+      <text class="nsub" x="1070" y="217">ao-ocp-virtual-patch</text>
       <text class="nport mono" x="1070" y="235">pull on launch</text></g>
 
     <!-- flows -->
@@ -363,7 +363,7 @@ deep-linkable as <span class="mono">#step-N</span>.</div></footer>
       hot: ['b-human', 'b-wfloop'], flows: [['f-approve', false]],
       risk: '117.6', appr: 'approved', job: '#48334 ✓', anp: 0, ghosts: [] },
     { t: 'Shield live on the cluster',
-      b: 'Job template #165 applies AdminNetworkPolicy shield-cve-2026-77777 at priority 10 through the scoped service account — no cluster-admin anywhere in the path. The policy subjects every pod in the affected namespaces, denying cross-namespace ingress while the real fix is built and tested.',
+      b: 'Job template #165 applies AdminNetworkPolicy shield-cve-2026-77777 at priority 10 through the scoped service account — no cluster-admin anywhere in the path. The policy subjects every pod in the affected namespaces, denying ingress from every namespace while the real fix is built and tested.',
       hot: ['b-wfloop', 'b-aap', 'b-k8s'], flows: [['f-launch', false], ['f-apply', false], ['f-anp', false]],
       risk: '117.6', appr: 'approved', job: '#48343 ✓', anp: 1, ghosts: GHOSTS },
     { t: 'The fix ships',

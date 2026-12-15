@@ -3,7 +3,7 @@
 # Usage:
 #   source demo/.env            # AO_URL, AO_CLIENT_ID, AO_CLIENT_SECRET
 #   demo/demo.sh alert          # critical CVE -> holds at human approval
-#   demo/demo.sh exploit [CVE]  # Falco saw it exploited -> top risk, shield
+#   demo/demo.sh exploit [CVE]  # simulated Falco detection -> top risk, shield
 #   demo/demo.sh auto           # internal tier-0 CVE -> auto-approved egress shield
 #   demo/demo.sh lowrisk        # CVSS 3.1 -> stops at risk gate, no shield
 #   demo/demo.sh retire CVE-ID  # remediation deployed -> shield removed
@@ -43,7 +43,7 @@ case "${1:-}" in
     # that normalized shape straight at the loop so it runs without Falco
     # installed. exploit_status=observed drives the highest risk multiplier.
     CVE="${2:-CVE-2021-44228}"
-    echo "Falco observed exploitation of $CVE — expect: top risk, shield deployed"
+    echo "Simulating a Falco detection of $CVE — expect: top risk, shield deployed"
     # cvss 9.0 matches the bridge's conservative default (FALCO_DEFAULT_CVSS),
     # so this simulated shape equals what the real bridge would emit.
     fire lightwell-acs-alerts "{\"alert\":{\"cve\":\"$CVE\",\"exploit_status\":\"observed\",\"cvss\":9.0,\"policy\":{\"name\":\"Deserialization RCE exploitation (Falco)\",\"severity\":\"CRITICAL\"},\"source\":\"falco\",\"workloads\":[{\"namespace\":\"lightwell-demo\",\"name\":\"pay-svc-7c9\",\"image\":\"quay.io/demo/pay:1.0\",\"exposure\":\"external\",\"tier\":0}]}}"

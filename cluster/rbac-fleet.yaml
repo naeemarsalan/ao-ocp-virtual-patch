@@ -1,0 +1,26 @@
+# Only for fleet_mode, on an RHACM hub. Kept apart because creating an enforced
+# Policy makes the hub apply arbitrary objects to every managed cluster it is
+# bound to: in effect, admin on the fleet.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lightwell-shield-fleet
+  namespace: open-cluster-policies
+rules:
+  - apiGroups: [policy.open-cluster-management.io]
+    resources: [policies]
+    verbs: [get, list, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lightwell-shield-fleet
+  namespace: open-cluster-policies
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lightwell-shield-fleet
+subjects:
+  - kind: ServiceAccount
+    name: lightwell-shield-automation
+    namespace: lightwell-shield
