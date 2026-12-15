@@ -1,3 +1,7 @@
+# Denies ingress from pods in EVERY namespace: other tenants, openshift-ingress
+# (so Routes can stop serving), openshift-monitoring, and the shielded
+# namespaces themselves. Egress is untouched. That is an outage by design, which
+# is why this type waits for a human.
 # Cluster-scoped, evaluated before namespace NetworkPolicies (OVN-Kubernetes).
 # Subjects every pod in the affected namespaces — namespace selection, not a
 # pod label nothing applies. cve_id is regex-validated upstream (CVE-\d{4}-\d+).
@@ -17,10 +21,10 @@ spec:
           operator: In
           values:
 {% for ns in shield_request.workloads | map(attribute='namespace') | unique | list %}
-            - {{ ns }}
+            - {{ ns | to_json }}
 {% endfor %}
   ingress:
-    - name: deny-external-ingress
+    - name: deny-all-namespace-ingress
       action: Deny
       from:
         - namespaces: {}

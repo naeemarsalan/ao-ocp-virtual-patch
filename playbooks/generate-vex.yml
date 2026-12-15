@@ -17,6 +17,12 @@
     vex_dir: "{{ lookup('env', 'LIGHTWELL_VEX_DIR') | default('/tmp/lightwell-vex', true) }}"
 
   tasks:
+    - name: Validate CVE id (it becomes a URL and file paths)
+      ansible.builtin.assert:
+        that:
+          - advisory.cve is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
+        fail_msg: "Pass advisory.cve as a CVE id."
+
     - name: Ensure VEX working directory
       ansible.builtin.file:
         path: "{{ vex_dir }}"
@@ -25,25 +31,18 @@
 
     - name: Fetch Red Hat CSAF/VEX for the advisory
       ansible.builtin.get_url:
-        url: "https://security.access.redhat.com/data/csaf/v2/vex/{{ advisory.cve | lower }}.json"
+        url: "https://security.access.redhat.com/data/csaf/v2/vex/{{ advisory.cve[4:8] }}/{{ advisory.cve | lower }}.json"
         dest: "{{ vex_dir }}/{{ advisory.cve | lower }}-inherited.json"
         mode: "0644"
-      when: advisory is defined
-      failed_when: false
 
     - name: Attach inherited VEX to affected images (requires ACS)
-      when:
-        - advisory is defined
-        - acs_api_token is defined
+      when: acs_api_token is defined
       block:
-        - name: Build image inventory that includes the affected component
-          ansible.builtin.uri:
-            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ advisory.cve }}"
-            headers:
-              Authorization: "Bearer {{ acs_api_token }}"
-            validate_certs: "{{ acs_validate_certs | default(true) }}"
-          register: affected
-          no_log: true
+        - name: Find affected images in RHACS
+          ansible.builtin.include_role:
+            name: acs_workloads
+          vars:
+            cve_id: "{{ advisory.cve }}"
 
         - name: Attach inherited VEX to each affected image in the registry
           ansible.builtin.command:
@@ -55,7 +54,7 @@
               - --type
               - openvex
               - "{{ item }}"
-          loop: "{{ affected.json.workloads | default([]) | map(attribute='image') | unique | list }}"
+          loop: "{{ acs_affected_workloads | map(attribute='images') | flatten | unique | list }}"
           register: attach_result
           changed_when: attach_result.rc == 0
 
@@ -64,9 +63,7 @@
         msg: >-
           acs_api_token not configured — inherited VEX fetched to {{ vex_dir }}
           but not attached to images (no inventory source).
-      when:
-        - advisory is defined
-        - acs_api_token is not defined
+      when: acs_api_token is not defined
 
     - name: Render asserted-VEX draft for human review (never auto-signed)
       ansible.builtin.copy:
@@ -85,4 +82,3 @@
               }
             ]
           }
-      when: advisory is defined

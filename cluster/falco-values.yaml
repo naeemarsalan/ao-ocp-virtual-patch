@@ -9,8 +9,9 @@
 #  - RHCOS ships a recent kernel with BTF, so the modern eBPF probe (CO-RE)
 #    loads with no kernel module and no headers. No node reboot needed.
 #  - The DaemonSet needs the `privileged` SCC (eBPF + host mounts).
-#  - Falcosidekick forwards every "lightwell"-tagged alert to the AO bridge
-#    Service, which mints the AO token and forwards to the Shield Loop.
+#  - Falcosidekick forwards every alert at or above minimumpriority, Falco's
+#    default rules included. The AO bridge drops whatever is not tagged
+#    "lightwell" with a CVE, and forwards the rest to the Shield Loop.
 
 driver:
   kind: modern_ebpf
@@ -19,8 +20,8 @@ collectors:
   kubernetes:
     enabled: true
 
-# Load the Lightwell CVE shield rules (mounted from a ConfigMap you create from
-# falco/rules/lightwell-cve-shields.yaml, or pulled via falcoctl artifact follow).
+# The CVE rules are loaded at install time, see falco/README.md:
+#   --set-file 'customRules.lightwell-cve-shields\.yaml=falco/rules/lightwell-cve-shields.yaml'
 falcoctl:
   artifact:
     follow:
@@ -34,8 +35,10 @@ falco:
 falcosidekick:
   enabled: true
   config:
-    # Only ship the rules we own; drop Falco's default noise at the sink.
     customfields: "cluster:hammer"
     webhook:
       address: "http://falco-ao-bridge.lightwell-falco.svc.cluster.local"
       minimumpriority: "warning"
+      # Must match BRIDGE_TOKEN in the falco-ao-bridge-creds Secret. Pass it with
+      # --set, do not commit it:
+      # customHeaders: "X-Bridge-Token:REPLACE"

@@ -1,5 +1,7 @@
 # RHACM Policy wrapper: propagates the shield to every managed cluster
-# matched by the placement, with compliance reporting per cluster.
+# matched by a placement, with compliance reporting per cluster. This repo does
+# not create the Placement or PlacementBinding: without one that selects this
+# Policy, nothing is propagated.
 # The manifest is spliced with indent(first=True) at column 0 so the first
 # line is indented too — an inline expression after "objectDefinition:" renders
 # invalid YAML because Jinja's indent filter skips the first line.

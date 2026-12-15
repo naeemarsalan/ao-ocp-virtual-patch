@@ -20,17 +20,25 @@
       kubernetes.core.k8s:
         state: present
         definition: "{{ lookup('template', 'acm-policy-wrapper.yaml.j2') | from_yaml }}"
+      register: policy_apply
       when: fleet_mode | bool
 
     - name: Mark shield applied
       ansible.builtin.set_fact:
         shield_applied: true
-        shield_changed: "{{ anp_apply.changed | default(true) }}"
+        shield_changed: "{{ (policy_apply if fleet_mode | bool else anp_apply).changed }}"
 
 - name: Apply per-namespace egress shields (EgressFirewall)
   when: shield_type == 'egress-deny'
   block:
-    - name: Check for pre-existing EgressFirewalls we do not own
+    - name: Refuse egress shields in fleet mode
+      ansible.builtin.fail:
+        msg: >-
+          egress-deny has no ACM Policy wrapper, so in fleet_mode it would land
+          on the hub only. Refusing to report a fleet shield that is not one.
+      when: fleet_mode | bool
+
+    - name: Check for pre-existing EgressFirewalls
       kubernetes.core.k8s_info:
         api_version: k8s.ovn.org/v1
         kind: EgressFirewall
@@ -39,17 +47,20 @@
       loop: "{{ shield_request.workloads | map(attribute='namespace') | unique | list }}"
       register: existing_ef
 
-    - name: Refuse to clobber a foreign EgressFirewall
+    # One EgressFirewall per namespace. Taking over another CVE's object would
+    # relabel it, and retiring this CVE would then strip the other's shield.
+    - name: Refuse to overwrite an EgressFirewall owned by anyone else
       ansible.builtin.fail:
         msg: >-
-          Namespace {{ item.item }} already has an EgressFirewall not managed
-          by lightwell-shield; refusing to overwrite it.
+          Namespace {{ item.item }} already has an EgressFirewall owned by
+          {{ item.resources[0].metadata.labels['shield.lightwell.io/cve'] | default('someone else') }};
+          refusing to overwrite it for {{ cve_id }}.
       loop: "{{ existing_ef.results }}"
       loop_control:
         label: "{{ item.item }}"
       when: >-
         item.resources | length > 0
-        and 'shield.lightwell.io/cve' not in (item.resources[0].metadata.labels | default({}))
+        and (item.resources[0].metadata.labels | default({})).get('shield.lightwell.io/cve') != cve_id
 
     - name: Apply EgressFirewall per affected namespace
       kubernetes.core.k8s:

@@ -13,7 +13,7 @@ exploit_multipliers:
 
 exposure_multipliers:
   external: 3.0 # Route/Ingress/LoadBalancer facing
-  dmz: 2.0
+  dmz: 2.0 # NodePort / host port
   internal: 1.2
 
 tier_multipliers:
@@ -30,6 +30,13 @@ tier_multipliers:
 auto_approve_shield_types:
   - egress-deny
 
+# --- Target namespaces ---
+# RFC 1123 label. \Z, not $, so a trailing newline cannot slip through.
+namespace_pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z'
+# Never shielded, whoever asks: cutting traffic here can take the cluster, or
+# this automation, down with it. Add your own shared-service namespaces.
+protected_namespace_pattern: '^(default|openshift|(openshift|kube)-.*|lightwell-shield|lightwell-falco)\Z'
+
 # --- Shield lifecycle ---
 shield_max_ttl_days: 30
 shield_namespace: lightwell-shield
@@ -41,7 +48,7 @@ ledger_dir: "{{ lookup('env', 'LIGHTWELL_LEDGER_DIR') | default('/tmp/lightwell-
 # --- Feature flags ---
 fleet_mode: false # wrap shields in ACM Policy objects
 enable_ebpf_shields: false # requires bpfman-operator + signed bytecode images
-enable_falco_shields: false # render behavioral (Falco) rules alongside network shields
+enable_falco_shields: false # consult the Falco bridge before retiring a shield
 
 # When Falco reports an exploit as OBSERVED (exploit_status: observed) on a
 # tier-0 workload, allow the isolate shield to auto-approve too — "shield this
@@ -53,6 +60,9 @@ auto_approve_on_observed_exploit: false
 acs_api_url: "https://central-stackrox.apps.cluster.example.com"
 # Falco->AO bridge, queried by retire-shield as a runtime verifier.
 falco_bridge_url: "http://falco-ao-bridge.lightwell-falco.svc.cluster.local"
+# Retirement is refused if Falco saw the exploit within this many hours. The
+# bridge must also have been watching this long before its silence counts.
+falco_quiet_hours: 24
 # acs_api_token via AAP credential / ANSIBLE_VAULT, never in this file
 ebpf_bytecode_registry: "quay.io/your-org/shield-ebpf"
 # Required when enable_ebpf_shields is on — cosign 2.x keyless verification

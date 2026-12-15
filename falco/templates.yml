@@ -1,16 +1,10 @@
 ---
-# CWE class -> Falco rule template. This is how "generate a policy from the CVE"
-# works safely: the CVE record gives us a CWE class and (from the affected
-# workload) a port/process/mount; we render a rule from a load-tested TEMPLATE.
-# We generate YAML, never eBPF/C — Falco owns the verified probe.
-#
-# roles/shield_falco renders one of these when enable_falco_shields is on and
-# the CVE has a mapped CWE. Parameters (port, process, mount, cidrs) are filled
-# from the CVE metadata + affected_workloads, exactly like the network shields.
+# DESIGN SKETCH — nothing loads this file. It records how a CVE's weakness class
+# (CWE) could select a hand-written Falco rule and a network shield.
 cwe_rule_templates:
   CWE-502: # deserialization / injection RCE
     base_rule: "Lightwell shield — deserialization RCE exploitation"
-    network_shield: admin-network-policy-isolate
+    network_shield: egress-deny # the payload fetch and callback go out
     note: "shell/outbound spawn from an app runtime is post-exploitation"
   CWE-22: # path traversal / arbitrary file read
     base_rule: "Lightwell shield — path traversal sensitive read"
@@ -25,6 +19,4 @@ cwe_rule_templates:
     network_shield: egress-deny
     note: "outbound to non-allowlisted destination"
 
-# CVEs with no mapped CWE fall back to the L3/L4 network shield only (no
-# behavioral rule) and are always human-gated. We never invent a rule for a
-# class we have not load-tested.
+# A CVE with no mapped CWE would get a network shield only, always human-gated.

@@ -21,12 +21,18 @@
           - cve_id is match('^CVE-[0-9]{4}-[0-9]{4,7}$')
         fail_msg: "'{{ cve_id }}' is not a CVE id; refusing to template manifests from it."
 
-    - name: Ensure shield namespace exists
-      kubernetes.core.k8s:
-        api_version: v1
-        kind: Namespace
-        name: "{{ shield_namespace }}"
-        state: present
+    # Checked here as well as in impact-analysis: this job template can be
+    # launched directly, and these names are templated into manifests.
+    - name: Validate target namespaces
+      ansible.builtin.assert:
+        that:
+          - shield_request.workloads | length > 0
+          - shield_request.workloads | rejectattr('namespace', 'defined') | list | length == 0
+          - shield_request.workloads | map(attribute='namespace') | reject('match', namespace_pattern) | list | length == 0
+          - shield_request.workloads | map(attribute='namespace') | select('match', protected_namespace_pattern) | list | length == 0
+        fail_msg: >-
+          shield_request names no workloads, or names an invalid or protected
+          platform namespace; refusing to apply a shield.
 
     - name: Apply network-layer shield
       ansible.builtin.include_role:

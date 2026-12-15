@@ -1,0 +1,22 @@
+# Tamper detection: a shield changed by anyone but the automation is an incident.
+#
+# Separate file because it needs Falco's k8saudit plugin and an audit-log feed,
+# which cluster/falco-values.yaml does not set up. Do not load it without them.
+# An EgressFirewall is always named "default", so this also reports changes to
+# ones that are not shields.
+- rule: Lightwell shield — shield object tampered
+  desc: >-
+    A shield-shaped AdminNetworkPolicy, EgressFirewall or XdpProgram was
+    modified or deleted by a principal other than the shield automation.
+  condition: >-
+    ka.verb in (delete, update, patch)
+    and ((ka.target.resource in (adminnetworkpolicies, xdpprograms)
+          and ka.target.name startswith "shield-")
+         or ka.target.resource = egressfirewalls)
+    and not ka.user.name = "system:serviceaccount:lightwell-shield:lightwell-shield-automation"
+  output: >-
+    Lightwell shield tampered: %ka.verb on %ka.target.resource/%ka.target.name
+    by %ka.user.name
+  priority: CRITICAL
+  source: k8s_audit
+  tags: [lightwell, shield-tamper]

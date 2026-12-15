@@ -1,126 +1,137 @@
-# Lightwell Shield & Fix — Ansible Automation
+# Virtual patching for OpenShift
 
-Event-driven "virtual patch" orchestration for OpenShift, built entirely on the
-native stack (RHACS, RHACM, OVN-Kubernetes, bpfman) with **Ansible Automation
-Orchestrator (Syntara)** driving the loop and AAP running the playbooks. No
-custom operator.
+When a critical CVE lands, the real fix takes days to build, test and roll out.
+This repo covers those days. It puts a temporary network shield around the
+affected workloads, asks a person first when the shield is disruptive, records
+who approved it, and takes it down once the fix is deployed.
 
-## The loop (deployed on AO: hammer lab, project `lightwell-shield`)
+It runs on Ansible Automation Orchestrator (AO), Ansible Automation Platform
+(AAP) and OVN-Kubernetes, with alerts from Red Hat Advanced Cluster Security
+(RHACS) or Falco. There is no custom operator.
 
+> **These shields contain an attack. They do not filter it.** They cut network
+> paths for whole namespaces, good traffic included, and cannot tell an exploit
+> from a normal request. [Virtual patching](docs/virtual-patching.md) explains
+> which CVEs that helps with, and which it does not.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[RHACS or Falco alert] --> B[Score the risk]
+  B -->|below 20| X[No shield]
+  B -->|20 or more| C{Auto-approvable<br/>and 50 or more?}
+  C -->|yes| E[Apply shield]
+  C -->|no| D[Human approval<br/>4 h, then reject]
+  D -->|approved| E
+  E --> L[(Ledger)]
+  F[Fix deployed] --> G{Checks pass?}
+  G -->|yes| H[Remove shield]
+  G -->|no| K[Shield stays]
+  H --> L
 ```
-RHACS alert ──► AO webhook  POST /api/v1/webhooks/lightwell-acs-alerts
-        ▼         (payload must carry alert.cve = "CVE-…"; validated by regex)
-[AO: Lightwell Shield Loop]
-  impact_analysis (AAP job: lightwell-impact-analysis → impact-analysis.yml)
-        ▼ risk_score / shield_request / auto_approved via set_stats artifacts
-  risk_gate (condition: risk_score >= 20; below → run ends, no shield)
-        ▼ true
-  auto_gate (auto_approved == "yes" for load-tested templates at risk >= 50)
-     ├─ true ──► deploy_shield_auto (approved_by: auto-approve-policy)
-     └─ false ─► shield_approval (AO native approval — 4h window, reject on
-                 timeout) ──approved──► deploy_shield
-                 (approved_by: the approver's username, from the approval node)
-        ▼ ANP (namespace-isolating) / EgressFirewall (per affected namespace)
-          / bpfman XdpProgram — wrapped in ACM Policy when fleet_mode: true
-        ▼ ledger entry (ConfigMap in lightwell-shield namespace)
 
-Tekton/ArgoCD ──► AO webhook  POST /api/v1/webhooks/lightwell-remediation-events
-        ▼         (remediation.status must be "deployed"; else refused)
-[AO: Lightwell Shield Retirement]  (+ scheduled TTL sweep every 6h)
-  retire_shield (AAP job: lightwell-retire-shield → retire-shield.yml)
+Risk is CVSS × exploitability × exposure × tier. A CVSS 9.8 with a public
+exploit on an external tier-1 service scores 9.8 × 2 × 3 × 2 = 117.6.
+
+| Shield | Effect | Chosen when | Approval |
+|---|---|---|---|
+| `egress-deny` | Cuts outbound traffic from the namespace, except two Red Hat hosts | No affected workload is external | Automatic at risk 50+, else human |
+| `admin-network-policy-isolate` | Cuts ingress from every namespace; expect an outage | Any affected workload is external | Human by default |
+
+## Set it up
+
+You need OpenShift 4.14+ with OVN-Kubernetes, AO and AAP. RHACS is optional but
+recommended: without it, the loop trusts the workloads named in the alert and
+cannot check that a fix really landed.
+
+1. Create the enforcement identity: `oc apply -f cluster/rbac.yaml`
+2. In AAP, add this repo as a project and create the job templates
+   `lightwell-impact-analysis`, `lightwell-deploy-shield` and
+   `lightwell-retire-shield`, one per playbook. Attach a Kubernetes credential
+   holding the token from step 1.
+3. Review `group_vars/all.yml`, above all `protected_namespace_pattern`,
+   `auto_approve_shield_types` and the risk thresholds. Set `acs_api_url` there
+   and supply `acs_api_token` from an AAP credential.
+4. Import `orchestrator/shield-loop.json` and `orchestrator/shield-retire.json`
+   into AO. Replace the integration, credential and service account ids with
+   your own.
+5. Point the alert source at `POST /api/v1/webhooks/lightwell-acs-alerts` and your
+   pipeline at `POST /api/v1/webhooks/lightwell-remediation-events`.
+
+The alert must carry the CVE id, which a raw RHACS policy violation does not:
+
+```json
+{"alert": {"cve": "CVE-2021-44228", "cvss": 9.8, "exploit_status": "public"}}
 ```
 
-## Layout
+```json
+{"remediation": {"cve_id": "CVE-2021-44228", "status": "deployed"}}
+```
 
-- `orchestrator/` — AO workflow definitions (schema 2.0.0), deployed & published
-  (Shield Loop `40472fcf`, Retirement `a0bdbdcc`)
-- `playbooks/` — impact-analysis, deploy-shield, retire-shield, generate-vex
-- `roles/risk_score` — CVSS × exploitability × exposure × tier
-- `roles/shield_network` — ANP-isolate + per-namespace EgressFirewall templates
-  (+ ACM Policy wrapper for fleet mode)
-- `roles/shield_ebpf` — bpfman XdpProgram (cosign-verified bytecode with a
-  pinned keyless identity; refuses to load unverified images)
-- `roles/ledger` — append-only audit trail as ConfigMaps in the shield
-  namespace (falls back to a local file when no cluster credential is present)
-- `cluster/rbac.yaml` — the enforcement ServiceAccount, ClusterRole, and the
-  namespaced ledger-writer Role. No cluster-admin, no secrets access.
-- `group_vars/all.yml` — thresholds, TTLs, approval policy, fleet mode
+To set a workload's tier, label its Deployment `shield.lightwell.io/tier: "0"`.
+Unlabelled workloads count as tier 1. For Falco, see [falco/](falco/README.md).
 
-## Prereqs
+## Try it
 
-- OpenShift 4.14+ with RHACS (generic webhook notifier pointed at the AO
-  webhook; the payload must include the CVE id as `alert.cve` — RHACS policy
-  names are not CVE ids and are rejected); RHACM optional (`fleet_mode`);
-  bpfman-operator optional (`enable_ebpf_shields` + cosign identity pins)
-- Automation Orchestrator + AAP with job templates
-  `lightwell-impact-analysis`, `lightwell-deploy-shield`,
-  `lightwell-retire-shield` pointing at this repo; the deploy/retire/impact
-  templates carry the `lightwell-hammer-k8s` bearer-token credential
-- `oc apply -f cluster/rbac.yaml`
-- `ansible-galaxy collection install -r collections/requirements.yml`
-
-## Run (dev, direct playbook runs without AO/AAP)
+`demo/demo.sh` sends sample alerts to a deployed loop. Copy `demo/.env.example`
+to `demo/.env`, fill it in, then:
 
 ```bash
-ansible-playbook playbooks/impact-analysis.yml -e manual_cve_id=CVE-2026-12345
-ansible-playbook playbooks/retire-shield.yml -e sweep=true
+source demo/.env
+demo/demo.sh alert                  # waits for your approval in AO
+demo/demo.sh auto                   # auto-approved egress shield
+demo/demo.sh lowrisk                # stops at the risk gate
+demo/demo.sh retire CVE-2026-12345  # fix deployed, shield removed
+demo/demo.sh status                 # shields and ledger
 ```
 
-## Deployed state (hammer AO, 2026-08-31) — E2E VERIFIED
+To pull a shield in an emergency, launch `lightwell-retire-shield` with the
+variables below. It skips the checks, and the reason goes in the ledger.
 
-Full loop validated live: test ACS alert → impact analysis (risk 117.6) →
-approval gate → ANP `shield-cve-2026-77777` applied on hammer → remediation
-event → shield removed. Negative paths validated too: low-risk alert stops at
-the risk gate, rejected approval deploys nothing, sweep with no expired
-shields touches nothing.
+```yaml
+cve_id: CVE-2021-44228
+break_glass: true
+break_glass_reason: "INC-1234: checkout is down"
+```
 
-- AO project `lightwell-shield` (`1ece68b8`): Shield Loop `40472fcf` (v6,
-  webhook `lightwell-acs-alerts`), Retirement `a0bdbdcc` (v3, webhook
-  `lightwell-remediation-events` + 6h TTL sweep).
-- AAP (org Default): project `lightwell-shield` (#163, this repo), job
-  templates #164/#165/#166, inventory `lightwell-localhost` (#13), K8s
-  credential `lightwell-hammer-k8s` (SA `lightwell-shield-automation`,
-  see `cluster/rbac.yaml`).
-- AO expression syntax: `${trigger.*}` / `${<node_id>.artifacts.*}`;
-  condition edges need `from_port: "true"/"false"`, approval edges
-  `from_port: "approved"`. Approval output exposes `decided_by`.
-- AAP credential `lightwell-aap-admin` (`fdb7657a`) scoped to the project;
-  integration = global AAP integration (`14650de2`).
-- Webhook auth: service account `lightwell-acs-webhook` (`4626f4c4`),
-  client_credentials grant against `POST /api/v1/auth/token` (form-encoded).
-  RHACS notifier must send `Authorization: Bearer <token>`.
-- Cluster fixes applied: CR `spec.workflowHttpRequestAllowedHosts` +
-  `APP_INTEGRATION_URL_ALLOWED_HOSTS` env on the AO worker deployment (SSRF
-  allowlist for the AAP host).
+## Develop
 
-## Design decisions encoded here
+The tests run the real playbooks against in-memory Kubernetes and RHACS APIs. No
+cluster is needed.
 
-- Shields are policy objects first; eBPF shields only from the curated,
-  cosign-verified template library in `roles/shield_ebpf` — never generated
-  on the fly.
-- Human-gated by default: only `auto_approve_shield_types` (load-tested
-  templates, currently egress-deny) take the workflow's auto-approve branch,
-  and only at risk >= 50. ANP-isolate always requires a human decision.
-- Every shield carries a `shield.lightwell.io/expires` label derived from
-  `shield_max_ttl_days`; the 6h sweep compares creation time against the TTL
-  and escalates (ledger + page) rather than silently extending or removing.
-  Orphaned shields are treated as incidents.
-- Retirement requires `remediation.status == "deployed"`, re-checks ACS for
-  still-vulnerable workloads when a Central is configured, and marks the
-  ledger entry `unverified-no-acs` when it is not.
-- The ledger records deploys only when a shield actually applied, with the
-  real approver (`decided_by` from the AO approval node, or
-  `auto-approve-policy`).
-- VEX: inherited Red Hat CSAF/VEX is fetched and (with ACS available)
-  attached automatically; asserted "not_affected" statements are only ever
-  rendered as DRAFTs for a human in `vex_asserters` to review and sign —
-  automation never publishes an assertion.
+```bash
+pip install -r tests/requirements.txt
+ansible-galaxy collection install -r collections/requirements.yml
+pytest tests
+ansible-lint playbooks roles
+```
 
-## Known limitations
+| Path | Contents |
+|---|---|
+| `orchestrator/` | AO workflows: the shield loop and retirement, for each lab cluster |
+| `playbooks/` | `impact-analysis`, `deploy-shield`, `retire-shield`, and the hand-run `generate-vex` |
+| `roles/` | Risk scoring, RHACS lookup, shields, ledger |
+| `cluster/` | RBAC, the Falco bridge, Helm values |
+| `falco/` | Detection rules |
+| `docs/` | [Virtual patching](docs/virtual-patching.md), [lab record](docs/lab-deployment.md), [ocp-dev runbook](docs/ocp-dev-falco-runbook.md), brief, storyboard, blog |
 
-- Demo mode (no ACS) synthesizes affected workloads from the alert payload
-  and cannot verify remediation before retiring a shield.
-- Concurrent alerts for the same CVE each run the loop; shield application is
-  idempotent by name, but ledger entries append per run.
-- The RHACS webhook payload must be enriched with `alert.cve`; raw RHACS
-  policy violations do not carry a single CVE id.
+## Known limits
+
+- **Shield choice looks only at exposure.** An external Log4Shell-style CVE gets
+  `isolate`, which does not block the outbound callback. Approvers should
+  [check the shield fits the CVE](docs/virtual-patching.md#how-the-loop-picks-one-and-where-that-falls-short).
+- **"Deployed" means accepted by the API server.** Nothing probes the traffic.
+- **One egress shield per namespace.** OVN-Kubernetes allows a single
+  `EgressFirewall`, so a second CVE in the same namespace fails with a message
+  naming the first, which is still containing it.
+- **Shields do not remove themselves on a timer.** After 30 days the sweep
+  writes a ledger entry. It does not page anyone.
+- **The enforcement token is powerful.** It can change cluster-wide network
+  policy. Anyone who can post to the alert webhook influences what it does.
+- **The ledger is a ConfigMap** that the same identity can edit, and concurrent
+  runs for one CVE can lose an entry. Export it if you need tamper evidence.
+- **Fleet mode is partial.** It covers `isolate` only, needs
+  `cluster/rbac-fleet.yaml`, and needs a Placement you supply.
+- **eBPF shields are not usable.** The role verifies signatures, but there is no
+  bytecode to load and nothing selects it.

@@ -1,0 +1,4 @@
+# Roles here hand results to their playbook through shared facts
+# (shield_applied, risk_score, ...), so a per-role prefix would mislead.
+skip_list:
+  - var-naming[no-role-prefix]

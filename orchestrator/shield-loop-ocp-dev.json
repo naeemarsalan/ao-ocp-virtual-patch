@@ -48,7 +48,7 @@
       "name": "Approve virtual patch shield",
       "type": "approval",
       "parameters": {
-        "prompt": "Deploy virtual patch shield for ${trigger.alert.policy.name} (risk score ${impact_analysis.artifacts.risk_score}, shield type ${impact_analysis.artifacts.shield_type})? Auto-retires when remediation is verified; hard TTL 30 days.",
+        "prompt": "Deploy virtual patch shield for ${trigger.alert.policy.name} (${impact_analysis.artifacts.shield_request.cve_id}, risk score ${impact_analysis.artifacts.risk_score})? Shield type: ${impact_analysis.artifacts.shield_type}. Namespaces affected: ${impact_analysis.artifacts.namespaces} (${impact_analysis.artifacts.workload_count} workloads). admin-network-policy-isolate cuts ALL ingress to these namespaces, including Routes; egress-deny cuts all outbound traffic except Red Hat registries. Retires on a deployed remediation event; escalates after 30 days.",
         "approver_groups": [
           "security-ops"
         ],

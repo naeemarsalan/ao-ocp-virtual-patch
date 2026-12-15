@@ -8,10 +8,13 @@
 # the Shield Loop already consumes, and forwards it to lightwell-acs-alerts.
 #
 # Field mapping:
-#   Falco rule tags "CVE-YYYY-NNNN"  -> alert.cve
+#   Falco rule tag "CVE-YYYY-NNNN"   -> alert.cve (tags only, never output text)
 #   always                           -> alert.exploit_status = "observed"
 #   output_fields k8s.ns.name/pod    -> alert.workloads[0]
 #   rule name                        -> alert.policy.name
+#
+# Events that are not tagged "lightwell", carry no CVE tag, or have no namespace
+# are acknowledged and dropped: there is nothing sound to shield.
 #
 # The AO client id/secret live in a Secret (falco-ao-bridge-creds), never here.
 apiVersion: v1
@@ -42,6 +45,9 @@ stringData:
   # AO_INSECURE_TLS: "true" as a last resort on a throwaway lab route.
   # AO_CA_BUNDLE: "/etc/ssl/ao-ca.pem"
   # AO_INSECURE_TLS: "false"
+  # Shared secret Falcosidekick must send as X-Bridge-Token. Without it, any pod
+  # that can reach this Service can start the Shield Loop. Set it.
+  # BRIDGE_TOKEN: "REPLACE"
   # FALCO_DEFAULT_CVSS: "9.0"  # floor when the CVE record isn't enriched yet
 ---
 apiVersion: v1
@@ -53,7 +59,7 @@ data:
   bridge.py: |
     #!/usr/bin/env python3
     """Falcosidekick webhook -> Automation Orchestrator alert bridge."""
-    import json, os, re, time, urllib.parse, urllib.request, ssl
+    import hmac, json, os, re, time, urllib.parse, urllib.request, ssl
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     AO_URL = os.environ["AO_URL"].rstrip("/")
@@ -70,9 +76,12 @@ data:
     if os.environ.get("AO_INSECURE_TLS", "").lower() == "true":
         CTX.check_hostname = False
         CTX.verify_mode = ssl.CERT_NONE
+    BRIDGE_TOKEN = os.environ.get("BRIDGE_TOKEN", "")
+    STARTED = int(time.time())
     _tok = {"value": None, "exp": 0}
-    # Rolling record of exploit-observed events per CVE, so shield retirement can
-    # ask "has Falco seen this exploited recently?" as a second verifier.
+    # Exploit-observed events per CVE, so shield retirement can ask "has Falco
+    # seen this exploited recently?". In memory only: "since" tells the caller
+    # how far back the answer goes.
     _seen = {}  # cve -> {"count": int, "last": epoch}
 
     def token():
@@ -93,18 +102,17 @@ data:
         """Map a Falco/Falcosidekick event to the Shield Loop alert contract."""
         tags = ev.get("tags", []) or []
         cve = next((t for t in tags if CVE_RE.fullmatch(t)), None)
-        if not cve:
-            m = CVE_RE.search(ev.get("output", ""))
-            cve = m.group(0) if m else None
+        if "lightwell" not in tags or not cve:
+            return None
         f = ev.get("output_fields", {}) or {}
-        ns = f.get("k8s.ns.name") or "lightwell-demo"
+        ns = f.get("k8s.ns.name")
+        if not ns:
+            return None
         pod = f.get("k8s.pod.name") or "unknown"
         img = f.get("container.image.repository") or ""
-        # Runtime exploitation on a live workload: exposure/tier come from the
-        # namespace's labels in a real deployment; default conservatively here.
-        # CVSS isn't in a Falco event; use one the rule supplied if present,
-        # else a conservative floor. The real score is enriched from the CVE
-        # record downstream — the observed-exploit multiplier dominates anyway.
+        # A Falco event carries no CVSS, exposure or tier, so these are assumed
+        # worst case, not measured: every Falco alert scores the same. With
+        # RHACS configured, impact-analysis replaces exposure and tier.
         cvss = float(f.get("cvss", os.environ.get("FALCO_DEFAULT_CVSS", 9.0)))
         return {"alert": {
             "cve": cve,
@@ -130,19 +138,27 @@ data:
             # anything else is a health check.
             if self.path.startswith("/events/"):
                 cve = self.path.rsplit("/", 1)[-1]
-                body = json.dumps(_seen.get(cve, {"count": 0, "last": 0})).encode()
+                body = json.dumps({**_seen.get(cve, {"count": 0, "last": 0}),
+                                   "since": STARTED}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json"); self.end_headers()
                 self.wfile.write(body); return
             self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
         def do_POST(self):
-            n = int(self.headers.get("Content-Length", 0))
-            ev = json.loads(self.rfile.read(n) or b"{}")
-            alert = to_alert(ev)
-            cve = alert["alert"]["cve"]
-            if not cve:
+            if BRIDGE_TOKEN and not hmac.compare_digest(
+                    self.headers.get("X-Bridge-Token", "").encode(), BRIDGE_TOKEN.encode()):
+                self.send_response(401); self.end_headers(); return
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                alert = to_alert(json.loads(self.rfile.read(n) or b"{}"))
+            except (ValueError, TypeError, AttributeError) as e:
+                print("rejected malformed event:", e, flush=True)
+                self.send_response(400); self.end_headers()
+                self.wfile.write(b"malformed-event"); return
+            if not alert:
                 self.send_response(202); self.end_headers()
-                self.wfile.write(b"no-cve-tag-skipped"); return
+                self.wfile.write(b"not-shieldable-skipped"); return
+            cve = alert["alert"]["cve"]
             rec = _seen.setdefault(cve, {"count": 0, "last": 0})
             rec["count"] += 1; rec["last"] = int(time.time())
             try:
@@ -153,6 +169,8 @@ data:
         def log_message(self, *a): pass
 
     if __name__ == "__main__":
+        if not BRIDGE_TOKEN:
+            print("WARNING: BRIDGE_TOKEN unset; accepting events from any pod", flush=True)
         print("falco-ao-bridge on :8080 ->", AO_URL, WH, flush=True)
         ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()
 ---

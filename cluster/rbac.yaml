@@ -1,6 +1,8 @@
-# Enforcement identity for the shield playbooks. Deliberately scoped:
-# no cluster-admin, no pod exec, no secrets. The AAP "Bearer Token"
-# credential lightwell-hammer-k8s wraps this ServiceAccount's token.
+# Enforcement identity for the shield playbooks: no pod exec, no secrets, no
+# namespace edits. It is still powerful: AdminNetworkPolicy is cluster-scoped
+# and outranks NetworkPolicy, so whoever holds this token can open or cut
+# traffic anywhere in the cluster. The AAP "Bearer Token" credential
+# lightwell-hammer-k8s wraps it. For fleet_mode, also apply rbac-fleet.yaml.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -17,21 +19,18 @@ kind: ClusterRole
 metadata:
   name: lightwell-shield-manager
 rules:
-  - apiGroups: [""]
-    resources: [namespaces]
-    verbs: [get, list, create, patch, update]
   - apiGroups: [policy.networking.k8s.io]
     resources: [adminnetworkpolicies]
-    verbs: ["*"]
+    verbs: [get, list, create, patch, delete]
   - apiGroups: [k8s.ovn.org]
     resources: [egressfirewalls]
-    verbs: ["*"]
+    verbs: [get, list, create, patch, delete]
   - apiGroups: [bpfman.io]
     resources: [xdpprograms]
-    verbs: ["*"]
+    verbs: [get, list, create, patch, delete]
   - apiGroups: [policy.open-cluster-management.io]
     resources: [policies]
-    verbs: ["*"]
+    verbs: [get, list] # retirement and the sweep look; writes: rbac-fleet.yaml
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -56,7 +55,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    verbs: [get, list, create, patch, update]
+    verbs: [get, list, create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

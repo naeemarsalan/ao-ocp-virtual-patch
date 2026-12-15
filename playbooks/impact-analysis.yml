@@ -1,7 +1,6 @@
 ---
 # CVE lands -> what is affected, how bad, which shield (if any).
-# Emits a shield_request event back onto the EDA webhook (auto-approved path)
-# or launches the human-gated AAP workflow.
+# Results leave as job artifacts (set_stats); the orchestrator's gates read them.
 - name: Impact analysis and shield selection
   hosts: localhost
   gather_facts: false
@@ -23,26 +22,16 @@
           '{{ cve_id }}' is not a CVE id. Send the CVE in alert.cve; RHACS
           policy names are not usable as identifiers.
 
-    - name: Pull affected deployments for this CVE from ACS
+    - name: Ask RHACS which running workloads carry this CVE
       when: acs_api_token is defined
       block:
-        - name: Query ACS workload export
-          ansible.builtin.uri:
-            url: "{{ acs_api_url }}/v1/export/vuln-mgmt/workloads?query=CVE:{{ cve_id }}"
-            headers:
-              Authorization: "Bearer {{ acs_api_token }}"
-            validate_certs: "{{ acs_validate_certs | default(true) }}"
-          register: acs_workloads
-          no_log: true
+        - name: Query RHACS
+          ansible.builtin.include_role:
+            name: acs_workloads
 
-        - name: Drop only workloads with an applicable VEX not_affected statement
+        - name: Use the RHACS answer
           ansible.builtin.set_fact:
-            affected_workloads: >-
-              {{ (acs_workloads.json.workloads | default([])
-                  | selectattr('vex_status', 'undefined') | list)
-                 + (acs_workloads.json.workloads | default([])
-                    | selectattr('vex_status', 'defined')
-                    | rejectattr('vex_status', 'equalto', 'not_affected') | list) }}
+            affected_workloads: "{{ acs_affected_workloads }}"
 
     - name: DEMO MODE — no ACS configured, take workloads from the alert payload
       # Real deployments must configure acs_api_url/acs_api_token; this path
@@ -54,18 +43,39 @@
                'image': 'quay.io/demo/app:1.0', 'exposure': 'external', 'tier': 1}]) }}
       when: acs_api_token is not defined
 
-    - name: Nothing affected — record and stop
+    - name: Validate namespace names (they are templated into manifests)
+      ansible.builtin.assert:
+        that:
+          - item.namespace is defined
+          - item.namespace is match(namespace_pattern)
+        fail_msg: "Workload entry has a missing or invalid namespace; refusing to continue."
+      loop: "{{ affected_workloads }}"
+      loop_control:
+        label: "{{ item.name | default('unnamed') }}"
+
+    - name: Set platform namespaces aside — a shield there can take the cluster down
+      ansible.builtin.set_fact:
+        protected_workloads: "{{ affected_workloads | selectattr('namespace', 'match', protected_namespace_pattern) | list }}"
+        affected_workloads: "{{ affected_workloads | rejectattr('namespace', 'match', protected_namespace_pattern) | list }}"
+
+    - name: Nothing to shield — record and stop
       when: affected_workloads | length == 0
       block:
-        - ansible.builtin.include_role:
+        - name: Record the outcome
+          ansible.builtin.include_role:
             name: ledger
           vars:
-            ledger_event: {cve: "{{ cve_id }}", action: no-impact}
+            ledger_event:
+              cve: "{{ cve_id }}"
+              action: "{{ 'protected-namespaces-only' if protected_workloads | length > 0 else 'no-impact' }}"
+              protected_namespaces: "{{ protected_workloads | map(attribute='namespace') | unique | list }}"
         # Artifacts must exist on every exit path — the orchestrator's risk
         # gate reads ${impact_analysis.artifacts.risk_score} unconditionally.
-        - ansible.builtin.set_stats:
-            data: {risk_score: "0", shield_type: none, auto_approved: manual}
-        - ansible.builtin.meta: end_play
+        - name: Emit artifacts for the risk gate
+          ansible.builtin.set_stats:
+            data: {risk_score: 0.0, shield_type: none, auto_approved: manual}
+        - name: Stop here
+          ansible.builtin.meta: end_play
 
     - name: Compute composite risk score
       ansible.builtin.include_role:
@@ -74,19 +84,22 @@
     - name: Below shield threshold — standard patch cycle, no shield
       when: risk_score | float < risk_thresholds.high | float
       block:
-        - ansible.builtin.include_role:
+        - name: Record the decision
+          ansible.builtin.include_role:
             name: ledger
           vars:
             ledger_event:
               cve: "{{ cve_id }}"
               action: no-shield
               risk_score: "{{ risk_score }}"
-        - ansible.builtin.set_stats:
+        - name: Emit artifacts for the risk gate
+          ansible.builtin.set_stats:
             data:
               risk_score: "{{ risk_score }}"
               shield_type: none
               auto_approved: manual
-        - ansible.builtin.meta: end_play
+        - name: Stop here
+          ansible.builtin.meta: end_play
 
     - name: Select shield template
       ansible.builtin.set_fact:
@@ -119,12 +132,15 @@
     - name: Expose results as job artifacts for the orchestrator
       # Automation Orchestrator reads these from the AAP job output and feeds
       # them to the risk-gate condition, the approval prompt, and the
-      # deploy-shield node ({{ nodes.impact_analysis.output.* }}).
+      # deploy-shield node (${impact_analysis.artifacts.*}).
       ansible.builtin.set_stats:
         data:
           risk_score: "{{ risk_score }}"
           shield_type: "{{ shield_type }}"
           auto_approved: "{{ auto_approved }}"
+          # Blast radius, shown to the approver.
+          namespaces: "{{ affected_workloads | map(attribute='namespace') | unique | join(', ') }}"
+          workload_count: "{{ affected_workloads | length }}"
           exploit_observed: "{{ exploit_observed | default(false) }}"
           shield_request:
             cve_id: "{{ cve_id }}"
